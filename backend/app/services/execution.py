@@ -113,9 +113,19 @@ async def execute_run(deps: ExecutionDeps, run_id: str) -> None:
         error = f"生成超时（超过 {settings.run_timeout_seconds} 秒），请简化需求后重试"
     except (AgentError, LLMError) as e:
         error = str(e)
+        logger.warning("run %s (%s) failed: %s", run_id, kind, error)
     except Exception as e:
         logger.exception("run %s failed unexpectedly", run_id)
         error = f"Unexpected error ({type(e).__name__})"
+
+    logger.info(
+        "run %s (%s) %s tokens_in=%d tokens_out=%d",
+        run_id,
+        kind,
+        "failed" if error else "succeeded",
+        ctx.usage.input_tokens,
+        ctx.usage.output_tokens,
+    )
 
     # Final status and the terminal event commit atomically, so a reader that sees a terminal
     # status is guaranteed to also see the terminal event.

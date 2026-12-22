@@ -1,4 +1,5 @@
 import asyncio
+import logging
 
 from tests.conftest import GOOD_APP, ScriptedLLM, finish, parse_sse, run_events, write
 
@@ -82,7 +83,8 @@ async def test_checker_feeds_back_to_engineer_once(env, llm: ScriptedLLM):
     assert "axios" in llm.engineer_prompts[1]  # issues were passed back
 
 
-async def test_run_fails_when_checker_fails_twice(env, llm: ScriptedLLM):
+async def test_run_fails_when_checker_fails_twice(env, llm: ScriptedLLM, caplog):
+    caplog.set_level(logging.INFO)
     _, client = env
     bad = write("/App.tsx", 'import axios from "axios";\nexport default 1')
     llm.queue([bad, finish()], [bad, finish()])
@@ -91,6 +93,8 @@ async def test_run_fails_when_checker_fails_twice(env, llm: ScriptedLLM):
     assert events[-1]["type"] == "run.failed" and "axios" in events[-1]["data"]["error"]
     detail = (await client.get(f"/api/projects/{created['project']['id']}")).json()
     assert detail["current_version"] is None and detail["runs"][0]["status"] == "failed"
+    # the failure reason must also reach the server logs (users only see a short message)
+    assert "failed:" in caplog.text and "axios" in caplog.text
 
 
 async def test_planner_garbage_degrades_gracefully(make_client):

@@ -17,6 +17,14 @@ from app.llm.base import (
 logger = logging.getLogger(__name__)
 
 
+def _log_failure(kind: str, model: str, exc: Exception) -> None:
+    """The user only sees a friendly message; this keeps the real cause in the server logs.
+    (Never log request headers: they carry the API key.)"""
+    status = getattr(exc, "status_code", None)
+    detail = str(getattr(exc, "message", None) or exc)[:300]
+    logger.warning("llm failed kind=%s model=%s status=%s detail=%s", kind, model, status, detail)
+
+
 class OpenAICompatProvider:
     """Streams chat completions from any OpenAI-compatible endpoint (OpenRouter by default)."""
 
@@ -56,6 +64,7 @@ class OpenAICompatProvider:
         done: set[int] = set()
         usage = Usage()
         finish_reason: str | None = None
+        served_by = model
 
         async def finish_call(index: int) -> None:
             if index in done or index not in calls:
@@ -68,6 +77,7 @@ class OpenAICompatProvider:
         try:
             stream = await self._client.chat.completions.create(**kwargs)
             async for chunk in stream:
+                served_by = getattr(chunk, "model", None) or served_by
                 if chunk.usage:
                     usage = Usage(
                         chunk.usage.prompt_tokens or 0, chunk.usage.completion_tokens or 0
@@ -99,15 +109,19 @@ class OpenAICompatProvider:
             for index in sorted(calls):
                 await finish_call(index)
         except openai.AuthenticationError as e:
+            _log_failure("auth", model, e)
             raise LLMError("LLM authentication failed (check LLM_API_KEY)") from e
         except openai.RateLimitError as e:
+            _log_failure("rate_limited", model, e)
             raise LLMError("模型服务额度已用完或触发限流，请稍后再试") from e
         except openai.APITimeoutError as e:
+            _log_failure("timeout", model, e)
             raise LLMError("模型请求超时，请重试") from e
         except openai.APIConnectionError as e:
+            _log_failure("connection", model, e)
             raise LLMError("无法连接模型服务，请稍后再试") from e
         except openai.APIStatusError as e:
-            logger.warning("LLM API error %s: %s", e.status_code, e.message)
+            _log_failure("http_error", model, e)
             raise LLMError(f"LLM provider error ({e.status_code}): {e.message[:200]}") from e
 
         if usage.input_tokens == 0 and usage.output_tokens == 0:
@@ -120,6 +134,15 @@ class OpenAICompatProvider:
                 // 4,
             )
 
+        logger.info(
+            "llm ok requested=%s served_by=%s tokens_in=%d tokens_out=%d finish=%s tool_calls=%d",
+            model,
+            served_by,
+            usage.input_tokens,
+            usage.output_tokens,
+            finish_reason,
+            len(calls),
+        )
         return LLMResponse(
             content="".join(content),
             tool_calls=[
