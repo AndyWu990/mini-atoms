@@ -27,6 +27,8 @@ do not use @apply, custom theme tokens or plugins.
 
 Hard rules:
 - Entry file is {ENTRY}; it must `export default` the root component. Use function components + hooks.
+  You MUST write {ENTRY} yourself (it is the one file the preview cannot run without). Before you call
+  finish, make sure {ENTRY} exists and imports the components you created.
 - Allowed npm imports ONLY: react, react-dom, lucide-react, recharts, date-fns. Anything else breaks the \
 build. Relative imports must point to files you wrote (e.g. "./components/Card").
 - No backend or network calls. Persist data with localStorage (wrap JSON.parse in try/catch, provide \

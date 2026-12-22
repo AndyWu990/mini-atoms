@@ -4,7 +4,7 @@
 
 用一句话描述需求，AI 智能体生成多文件 React 应用，并在网页里**实时预览、继续对话修改、版本回滚、一键发布和下载**。
 
-- 在线地址：_（部署后填写）_
+- 在线地址：https://mini-atoms-production.up.railway.app （Railway 试用额度部署，数据库在 Neon；试用期约 30 天，之后服务会停止）
 - 流程：`Planner（需求说明 JSON）→ Engineer（工具调用写文件）→ Checker（静态校验，失败回传重试一次）→ 保存版本`
 - 栈：Vite + React + TS + Tailwind + Sandpack ｜ FastAPI + SQLAlchemy(async) + Postgres ｜ OpenAI 兼容接口（OpenRouter）｜ 单容器部署
 
@@ -137,13 +137,12 @@ cd backend && uv run pytest                  # 测试用 SQLite，不读取 .env
 
 ## 部署
 
-镜像与平台无关（读取 `$PORT`，健康检查 `/api/health`），只需设置环境变量，见 `.env.example`。
+镜像与平台无关（读取 `$PORT`，健康检查 `/api/health`），只需设置环境变量，见 `.env.example`。**当前线上实例**：Railway（新账号试用额度，无需信用卡；仓库根目录的 `railway.json` 指定用 Dockerfile 构建）+ Neon 免费 Postgres + OpenRouter `:free` 模型。
 
-**零成本方案**：Render 免费 Web 服务（`render.yaml`，无需信用卡）+ Neon 免费 Postgres + OpenRouter `:free` 模型。
-- Render 免费实例闲置 15 分钟休眠，唤醒约 1 分钟；可用 cron-job.org 每 10 分钟请求 `/api/health` 保活。
-- 不要用 Render 自带的免费 Postgres（30 天过期）。
-- Neon 的 `sslmode=require&channel_binding=require` 连接串会被自动转换为 asyncpg 兼容形式。
-- `render.yaml` 里只有 `DATABASE_URL` 和 `LLM_API_KEY` 两个机密需要在控制台填写，其余（含免费模型 ID 和备选链）已预设。免费模型 ID 更替很快，失效时改三个 `LLM_MODEL_*` 即可。
-- **部署后必查：限流用的客户端 IP 是否正确。** 跑一次生成后，在 Neon 的 SQL 编辑器执行 `select client_ip from runs order by created_at desc limit 3;`，应该是你自己的公网 IP。如果是平台代理的 IP（所有人共用一个地址，会被同 IP 限额集体限流），把 `TRUSTED_PROXY_HOPS` 调大（Render 前面若有两层代理则设 2）。
+部署步骤（Railway）：New Project → Deploy from GitHub repo（授权时只勾选本仓库）→ 在 Variables 的 RAW Editor 里粘贴 `.env.example` 所列变量（`DATABASE_URL` 用 Neon 的**直连**串，即主机名不含 `-pooler`）→ Settings → Networking → Generate Domain。
 
-**Railway**：`railway.json` 已配置；新账号有一次性 $5 / 30 天试用额度，Postgres 用其插件。
+其他平台的说明：
+- **Render 免费 Web 服务**现在创建服务时要求绑定信用卡（仅 $1 临时授权），所以没有采用；`render.yaml` 仍保留，可用作参考。
+- 免费实例通常会闲置休眠；免费模型约 50 次请求/天（账号级），一次生成消耗 2–8 次，因此用 `DAILY_RUN_LIMIT` 做全局保护。
+- Neon 的 `sslmode=require&channel_binding=require` 连接串会被自动转换为 asyncpg 兼容形式；请用直连地址，池化地址（PgBouncer）与 asyncpg 的预编译语句组合我没有验证过。
+- **部署后必查：限流用的客户端 IP 是否正确。** 跑一次生成后，在 Neon 的 SQL 编辑器执行 `select client_ip from runs order by created_at desc limit 3;`，应该是你自己的公网 IP。如果是平台代理的 IP（所有人共用一个地址，会被同 IP 限额集体限流），把 `TRUSTED_PROXY_HOPS` 调大。
