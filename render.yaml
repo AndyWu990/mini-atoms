@@ -6,6 +6,7 @@ services:
     name: mini-atoms
     runtime: docker
     plan: free
+    region: singapore  # keep next to the Neon database (also Singapore) to avoid cross-ocean latency
     healthCheckPath: /api/health
     envVars:
       - key: DATABASE_URL
