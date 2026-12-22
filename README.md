@@ -56,7 +56,7 @@ backend/app/
   agent/         planner  engineer  checker  save  pipeline  prompts  workspace
   llm/           base.py（LLMProvider 接口）  openai_provider.py  demo.py（离线）
   services/      execution.py（RunExecutor）  limits.py（限流与预算）  export.py（zip）
-  tests/         32 个 pytest（假 LLM 覆盖全流程，不依赖网络和数据库服务）
+  tests/         30 多个 pytest（假 LLM 覆盖全流程，不依赖网络和数据库服务）
 frontend/src/    pages/（Home Workspace PublicPage）  components/  lib/（api events timeline sandbox）
 ```
 
@@ -110,7 +110,7 @@ frontend/src/    pages/（Home Workspace PublicPage）  components/  lib/（api 
 - 版本查看与回滚；发布（快照）与取消发布；下载 zip（解压后 `npm install && npm run build` 实测通过）。
 - 限流 / 预算 / 超时 / 并发控制（单元测试覆盖，含 IP 伪造）。
 - 真实模型：用 OpenRouter 免费模型跑通完整生成（约 1 分钟，8 个文件，预览无报错，Checker 重试生效）。
-- 后端 32 个测试；GitHub Actions 在干净网络里构建部署镜像并对着真实 Postgres 冒烟，已通过。
+- 后端 30 多个测试；GitHub Actions 在干净网络里构建部署镜像并对着真实 Postgres 冒烟，已通过。
 
 **已知限制（诚实说明）**
 - **免费模型不稳定**：OpenRouter 免费模型的上游共享池常被限流，且账号级约 50 次请求/天。已用备选模型链和每日 run 上限缓解，但评审集中使用时仍可能遇到"额度用完"提示。付费模型会明显更稳。
