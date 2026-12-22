@@ -68,7 +68,7 @@ frontend/src/    pages/（Home Workspace PublicPage）  components/  lib/（api 
 
 **7. 限流与成本保护全部基于 `runs` 表。** 三层（便宜到贵）：全局每日 run 数 → 全局每日预算（token × 单价估算）→ 每个匿名 ID 每小时次数（同 IP 为 3 倍，自动修复不计入个人额度但计入全局）。超限返回 `429 + Retry-After`，页面直接显示中文提示。IP 取 `X-Forwarded-For` **从右数**第 `TRUSTED_PROXY_HOPS` 个，因为最左边的值可被客户端伪造（有测试）。另有单次 run 超时 180 秒、`max_tokens`、并发信号量、Key 只在服务端。
 
-**8. 预览在浏览器里用 Sandpack，不在服务端跑沙箱。** 取舍：零服务端成本、天然隔离，代价是依赖外部 CDN（Sandpack 打包器、Tailwind Play CDN），离线/受限网络下预览不可用；依赖限定在白名单（`react`、`lucide-react`、`recharts`、`date-fns`）。这个取舍换来了 48 小时内可交付的完整闭环；`PreviewRuntime` 是以后换成远程沙箱的接缝（见下）。
+**8. 预览在浏览器里用 Sandpack，不在服务端跑沙箱。** 取舍：零服务端成本、天然隔离，代价是依赖外部 CDN（Sandpack 打包器、Tailwind Play CDN），离线/受限网络下预览不可用；依赖限定在白名单（`react`、`lucide-react`、`recharts`、`date-fns`）。这个取舍换来了在有限时间内可交付的完整闭环；`PreviewRuntime` 是以后换成远程沙箱的接缝（见下）。
 
 **9. 建表用 `create_all`，没有迁移工具。** 在这个范围内足够，且每次启动幂等；代价是改表需要手工处理。这是我认为后续最该补的工程项之一（见优先级）。
 
@@ -142,7 +142,7 @@ cd backend && uv run pytest                  # 测试用 SQLite，不读取 .env
 部署步骤（Railway）：New Project → Deploy from GitHub repo（授权时只勾选本仓库）→ 在 Variables 的 RAW Editor 里粘贴 `.env.example` 所列变量（`DATABASE_URL` 用 Neon 的**直连**串，即主机名不含 `-pooler`）→ Settings → Networking → Generate Domain。
 
 其他平台的说明：
-- **Render 免费 Web 服务**现在创建服务时要求绑定信用卡（仅 $1 临时授权），所以没有采用；`render.yaml` 仍保留，可用作参考。
+- **Render 免费 Web 服务**现在创建服务时要求绑定信用卡（仅 $1 临时授权），所以没有采用。
 - 免费实例通常会闲置休眠；免费模型约 50 次请求/天（账号级），一次生成消耗 2–8 次，因此用 `DAILY_RUN_LIMIT` 做全局保护。
 - Neon 的 `sslmode=require&channel_binding=require` 连接串会被自动转换为 asyncpg 兼容形式；请用直连地址，池化地址（PgBouncer）与 asyncpg 的预编译语句组合我没有验证过。
 - **部署后必查：限流用的客户端 IP 是否正确。** 跑一次生成后，在 Neon 的 SQL 编辑器执行 `select client_ip from runs order by created_at desc limit 3;`，应该是你自己的公网 IP。如果是平台代理的 IP（所有人共用一个地址，会被同 IP 限额集体限流），把 `TRUSTED_PROXY_HOPS` 调大。
