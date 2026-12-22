@@ -4,7 +4,7 @@
 
 用一句话描述需求，AI 智能体生成多文件 React 应用，并在网页里**实时预览、继续对话修改、版本回滚、一键发布和下载**。
 
-- 在线地址：https://mini-atoms-production.up.railway.app （Railway 试用额度部署，数据库在 Neon；试用期约 30 天，之后服务会停止）
+- 在线地址：https://mini-atoms-production.up.railway.app （Railway 试用额度部署，数据库在 Neon；试用期内常驻在线，试用结束后需切到 Free 计划并重新部署，Free 计划下闲置 5–10 分钟会休眠、首次访问需等待唤醒，见「部署」）
 - 流程：`Planner（需求说明 JSON）→ Engineer（工具调用写文件）→ Checker（静态校验，失败回传重试一次）→ 保存版本`
 - 栈：Vite + React + TS + Tailwind + Sandpack ｜ FastAPI + SQLAlchemy(async) + Postgres ｜ OpenAI 兼容接口（OpenRouter）｜ 单容器部署
 
@@ -143,6 +143,7 @@ cd backend && uv run pytest                  # 测试用 SQLite，不读取 .env
 
 其他平台的说明：
 - **Render 免费 Web 服务**现在创建服务时要求绑定信用卡（仅 $1 临时授权），所以没有采用。
-- 免费实例通常会闲置休眠；免费模型约 50 次请求/天（账号级），一次生成消耗 2–8 次，因此用 `DAILY_RUN_LIMIT` 做全局保护。
+- **休眠与到期**（Railway 官方文档）：试用期内（30 天或 $5 额度先用完为止）服务不休眠；试用结束后服务停止，切换到 Free 计划（无需信用卡，每月 $5 用量）并重新部署即可恢复，此后服务闲置 5–10 分钟（以无出站流量计）会休眠，下一次请求唤醒，**首次请求可能慢，偶尔返回 502，刷新即可**。生成进行中有持续的出站流量，不会被休眠打断。
+- 免费模型约 50 次请求/天（账号级），一次生成消耗 2–8 次，因此用 `DAILY_RUN_LIMIT` 做全局保护。
 - Neon 的 `sslmode=require&channel_binding=require` 连接串会被自动转换为 asyncpg 兼容形式；请用直连地址，池化地址（PgBouncer）与 asyncpg 的预编译语句组合我没有验证过。
 - **部署后必查：限流用的客户端 IP 是否正确。** 跑一次生成后，在 Neon 的 SQL 编辑器执行 `select client_ip from runs order by created_at desc limit 3;`，应该是你自己的公网 IP。如果是平台代理的 IP（所有人共用一个地址，会被同 IP 限额集体限流），把 `TRUSTED_PROXY_HOPS` 调大。
