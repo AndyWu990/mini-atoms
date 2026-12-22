@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  # Builds the exact image that gets deployed, in a clean network, and smoke-tests it against a
+  # real Postgres (the image has no SQLite driver: it is built with --no-dev).
+  docker:
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: mini_atoms
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t mini-atoms:ci .
+      - name: Run the image (offline demo LLM) and hit it
+        run: |
+          docker run -d --name app --network host \
+            -e LLM_PROVIDER=demo -e PORT=8000 \
+            -e DATABASE_URL=postgresql://postgres:postgres@localhost:5432/mini_atoms \
+            mini-atoms:ci
+          for i in $(seq 1 30); do curl -fs localhost:8000/api/health && break; sleep 1; done
+          curl -fs localhost:8000/api/health
+          curl -fs localhost:8000/ | grep -q '<div id="root">'
+          curl -fs localhost:8000/p/anything | grep -q '<div id="root">'
+          scripts/smoke.sh http://localhost:8000 > /dev/null
+      - if: failure()
+        run: docker logs app
