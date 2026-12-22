@@ -10,19 +10,26 @@ import { SANDBOX_DEPENDENCIES, SANDBOX_EXTERNAL_RESOURCES, toRuntimeError } from
 
 export type Tab = "preview" | "code" | "versions";
 
-interface Props {
+/**
+ * PreviewRuntime contract: everything the app needs from "something that can run a generated
+ * project". Pages depend only on this, so the in-browser Sandpack implementation below can be
+ * swapped for a remote sandbox (e.g. a container/E2B that serves the project over a URL) without
+ * touching the workspace or the public page.
+ */
+export interface PreviewRuntimeProps {
+  /** Changes whenever the project content changes; implementations restart on a new key. */
   versionKey: string;
   files: Record<string, string>;
   tab: Tab;
-  /** Only the current version reports errors (old versions are read-only views). */
+  /** Compile/runtime errors from the running app. Only the current version passes this. */
   onRuntimeErrors?: (errors: RuntimeErrorItem[]) => void;
 }
 
 /**
- * One SandpackProvider hosts both the preview and the code viewer. The tabs only toggle
- * visibility, so switching tabs never restarts the bundler.
+ * Sandpack implementation of PreviewRuntime. One SandpackProvider hosts both the preview and
+ * the code viewer; the tabs only toggle visibility, so switching tabs never restarts the bundler.
  */
-export function WorkPreview({ versionKey, files, tab, onRuntimeErrors }: Props) {
+export function WorkPreview({ versionKey, files, tab, onRuntimeErrors }: PreviewRuntimeProps) {
   const paths = Object.keys(files).sort((a, b) => (a === "/App.tsx" ? -1 : b === "/App.tsx" ? 1 : a.localeCompare(b)));
   return (
     <SandpackProvider

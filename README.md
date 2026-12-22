@@ -1,62 +1,139 @@
 # Mini Atoms
 
-用一句话描述需求，AI 智能体生成多文件 React 应用，并在网页中实时预览（Planner → Engineer → Checker → 保存版本）。
+[![CI](https://github.com/AndyWu990/mini-atoms/actions/workflows/ci.yml/badge.svg)](https://github.com/AndyWu990/mini-atoms/actions/workflows/ci.yml)
 
-> 完整的实现思路、取舍、完成度与后续计划将在 README 最终版补充（进度：主流程、自动修复、限流预算、发布页与 zip 导出已完成，并已用真实免费模型跑通；待做：线上部署（镜像构建将由 CI 在干净网络验证）、README 终稿）。
+用一句话描述需求，AI 智能体生成多文件 React 应用，并在网页里**实时预览、继续对话修改、版本回滚、一键发布和下载**。
 
-## 目录结构
+- 在线地址：_（部署后填写）_
+- 流程：`Planner（需求说明 JSON）→ Engineer（工具调用写文件）→ Checker（静态校验，失败回传重试一次）→ 保存版本`
+- 栈：Vite + React + TS + Tailwind + Sandpack ｜ FastAPI + SQLAlchemy(async) + Postgres ｜ OpenAI 兼容接口（OpenRouter）｜ 单容器部署
+
+## 架构
 
 ```
-backend/             FastAPI（uv 管理依赖）
-  app/
-    main.py          应用工厂、生命周期、托管前端构建产物
-    config.py        环境变量配置
-    models.py        projects / messages / runs / run_events / versions
-    owner.py         匿名 owner_id cookie 中间件
-    events.py        run_events 写入 + EventBus 唤醒 + SSE 格式化
-    api/             projects.py（项目/消息/回滚）、runs.py（SSE、runtime-errors）
-    agent/           planner / engineer / checker / save / pipeline（步骤可插拔）
-    llm/             LLMProvider 接口、OpenAI 兼容实现、离线 demo 实现
-    services/        execution.py（RunExecutor：asyncio 任务 + 信号量 + 超时）
-  tests/             pytest（假 LLM 覆盖全流程）
-frontend/            Vite + React + TS + Tailwind
-scripts/smoke.sh     curl 冒烟脚本
-Dockerfile           多阶段构建，FastAPI 托管前端产物
-railway.json         Railway 部署配置
+浏览器                                     FastAPI（一个进程）                    外部
+┌──────────────────────┐   POST /projects   ┌───────────────────────────┐
+│ 首页 / 工作区 / 公开页 │ ───────────────▶ │ API ─▶ RunExecutor          │      ┌────────────┐
+│                      │                  │        │ asyncio 任务+信号量  │ ───▶ │ LLMProvider │ OpenRouter
+│  时间线 ◀── SSE ──────┼── events?after ──│ SSE ◀─ run_events（DB）      │      └────────────┘
+│  Sandpack 预览        │                  │        ▲ 写事件 → 唤醒 SSE   │
+│   └ 编译/运行报错 ────┼─ runtime-errors ▶│ 自动修复 run（同一版本链≤2次）│      ┌────────────┐
+└──────────────────────┘                  └────────────┬──────────────┘ ───▶ │ Postgres    │
+                                                       └───────────────       └────────────┘
 ```
+
+**目录**
+
+```
+backend/app/
+  main.py        应用工厂、生命周期（建表、清理孤儿 run）、托管前端构建产物
+  config.py      环境变量（含 Neon 等托管 Postgres 连接串的兼容转换）
+  models.py      projects / messages / runs / run_events / versions
+  owner.py       匿名 owner_id：服务端写入的 HttpOnly cookie（纯 ASGI 中间件）
+  events.py      run_events 写入 + EventBus 唤醒 + SSE 格式化
+  api/           projects.py  runs.py（SSE、runtime-errors）  public.py（/api/p/:slug）
+  agent/         planner  engineer  checker  save  pipeline  prompts  workspace
+  llm/           base.py（LLMProvider 接口）  openai_provider.py  demo.py（离线）
+  services/      execution.py（RunExecutor）  limits.py（限流与预算）  export.py（zip）
+  tests/         32 个 pytest（假 LLM 覆盖全流程，不依赖网络和数据库服务）
+frontend/src/    pages/（Home Workspace PublicPage）  components/  lib/（api events timeline sandbox）
+```
+
+## API
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/projects` `{prompt}` | 创建项目并启动 create run，返回 `{project, run}` |
+| GET | `/api/projects` · `/api/projects/:id` | 列表 / 详情（消息、版本、runs、当前版本文件、活动 run） |
+| POST | `/api/projects/:id/messages` `{content}` | 提出修改，启动 iterate run（202） |
+| GET | `/api/runs/:id/events?after=seq` | **SSE**：先回放已存事件，再推送新事件，终止事件后关流 |
+| POST | `/api/runs/:id/runtime-errors` `{errors}` | 预览报错 → 触发 fix run；同一版本链最多自动修 2 次 |
+| GET · POST | `/api/projects/:id/versions/:vid` · `…/restore` | 查看 / 回滚（回滚生成**新版本**，不删历史） |
+| POST · DELETE | `/api/projects/:id/publish` | 发布 / 取消发布 → 公开只读页 `/p/:slug`（读 `GET /api/p/:slug`） |
+| GET | `/api/projects/:id/export` | 下载可运行的 Vite 项目 zip |
+
+## 关键设计与取舍
+
+**1. 事件日志即真相（刷新不丢进度）。** 所有进度先写入 `run_events(run_id, seq, type, payload)`，SSE 只是读这张表：先按 `seq > after` 回放，再等待新事件。进程内的 `EventBus` 只是"唤醒提示"，丢了也不影响正确性（15 秒心跳 + 重新读表），所以以后拆成 API + worker 也不用改 SSE。重连用 `?after=` 或 `Last-Event-ID`，不会丢也不会重复。
+
+**2. 终止事件与终态状态在同一个事务提交。** 测试中发现过一个竞态：先提交 `status=failed` 再单独写 `run.failed` 事件时，SSE 恰好读在两者之间会提前关流，客户端永远收不到终止事件。修复：二者原子提交，SSE 先读状态再读事件。
+
+**3. 一个项目同一时间只有一个 run，由数据库保证。** `runs(project_id)` 上的部分唯一索引（`status IN ('queued','running')`），而不是靠应用层加锁。服务重启时，遗留的 queued/running run 会被标记失败并写入终止事件，避免前端一直等。
+
+**4. Agent 是"步骤列表"。** `pipeline_for(kind)` 返回 `Step` 列表（create: Planner→Engineer+Checker→Save；iterate/fix 去掉 Planner）。Engineer 只能通过 `write_file / delete_file / finish` 三个工具行动；写入时就拒绝保留路径（`/index.tsx`、`/package.json` 等由沙箱提供）、`..` 路径、超大文件。流式输出里一读到 `path` 就推送"正在写入 xxx"，所以时间线是实时的。Checker 是纯函数：入口是否存在、import 是否在依赖白名单内、**相对 import 的目标文件是否存在**、文件数/大小；不通过则把问题回传 Engineer 重试一次，仍失败则 run 失败、不保存坏版本。真实模型测试里 Checker 抓到过"漏写入口 `/App.tsx`"并被重试修好。
+
+**5. 自动修复有硬上限，且按"版本链"计数。** 预览把报错发给 `runtime-errors`，后端只在"该版本仍是当前版本、没有活动 run、该版本链已用修复次数 < 2"时才启动 fix run。每个版本记录 `fix_attempts`，fix 产生的新版本继承 `+1`，所以不会出现"修一次产生新版本、又各修两次"的无限链。前端每个版本最多上报一次。
+
+**6. 发布的是快照；回滚是新增版本。** 发布固定在当时的版本（`published_version_id`），之后继续迭代不影响公开页，再发布才更新，链接不变。回滚把旧文件复制成最新版本，历史线性、永不丢失。
+
+**7. 限流与成本保护全部基于 `runs` 表。** 三层（便宜到贵）：全局每日 run 数 → 全局每日预算（token × 单价估算）→ 每个匿名 ID 每小时次数（同 IP 为 3 倍，自动修复不计入个人额度但计入全局）。超限返回 `429 + Retry-After`，页面直接显示中文提示。IP 取 `X-Forwarded-For` **从右数**第 `TRUSTED_PROXY_HOPS` 个，因为最左边的值可被客户端伪造（有测试）。另有单次 run 超时 180 秒、`max_tokens`、并发信号量、Key 只在服务端。
+
+**8. 预览在浏览器里用 Sandpack，不在服务端跑沙箱。** 取舍：零服务端成本、天然隔离，代价是依赖外部 CDN（Sandpack 打包器、Tailwind Play CDN），离线/受限网络下预览不可用；依赖限定在白名单（`react`、`lucide-react`、`recharts`、`date-fns`）。这个取舍换来了 48 小时内可交付的完整闭环；`PreviewRuntime` 是以后换成远程沙箱的接缝（见下）。
+
+**9. 建表用 `create_all`，没有迁移工具。** 在这个范围内足够，且每次启动幂等；代价是改表需要手工处理。这是我认为后续最该补的工程项之一（见优先级）。
+
+## 扩展点
+
+| 扩展点 | 现状 | 如何替换 |
+|---|---|---|
+| **LLMProvider** | `llm/base.py` 的 `Protocol`：`chat(model, messages, tools, max_tokens, on_event)`，流式事件为 `ToolCallDelta/Done`。实现：OpenAI 兼容（OpenRouter）、离线 demo | 新增实现并在 `main.build_llm` 选择；支持备选模型链（`LLM_MODEL_FALLBACKS`） |
+| **可插拔 Agent 步骤** | `agent/types.py` 的 `Step` 协议，`pipeline.py` 的 `pipeline_for` 返回步骤列表 | 新增 `Step.run(ctx)`（如 Reviewer、截图视觉检查）放进列表即可，步骤共享 `RunContext` |
+| **PreviewRuntime** | `frontend/src/components/WorkPreview.tsx` 导出的 `PreviewRuntimeProps` 契约；页面只依赖它，Sandpack 是其中一个实现 | 用同一契约实现"远程沙箱 iframe"（容器/E2B 提供 URL），并把 `onRuntimeErrors` 接到其错误回传 |
+| **任务执行** | `services/execution.py` 的 `RunExecutor` 协议（`submit/shutdown`），`InProcessExecutor` 用 asyncio 任务 + 信号量 | 换成"入队 run_id，worker 调用 `execute_run`"：run、事件、版本全在 DB，SSE 不需要改 |
+
+## 完成度
+
+**已完成并验证**
+- 主流程：首页（示例需求、最近项目）→ 工作区（对话 + 步骤时间线 + 预览/代码/版本）→ 迭代修改；刷新后时间线从事件回放重建。
+- 自动修复闭环：用"故意运行时崩溃"的脚本化 LLM 在真实浏览器里验证：Sandpack 报错 → 只上报一次 → fix run → 新版本 → 预览自动更新。
+- 版本查看与回滚；发布（快照）与取消发布；下载 zip（解压后 `npm install && npm run build` 实测通过）。
+- 限流 / 预算 / 超时 / 并发控制（单元测试覆盖，含 IP 伪造）。
+- 真实模型：用 OpenRouter 免费模型跑通完整生成（约 1 分钟，8 个文件，预览无报错，Checker 重试生效）。
+- 后端 32 个测试；GitHub Actions 在干净网络里构建部署镜像并对着真实 Postgres 冒烟，已通过。
+
+**已知限制（诚实说明）**
+- **免费模型不稳定**：OpenRouter 免费模型的上游共享池常被限流，且账号级约 50 次请求/天。已用备选模型链和每日 run 上限缓解，但评审集中使用时仍可能遇到"额度用完"提示。付费模型会明显更稳。
+- **预览依赖外部 CDN**（见取舍 8）。
+- **单进程假设**：EventBus、信号量、孤儿 run 清理都假设单实例；多实例需先换执行器（见扩展点）。
+- **限额是近似的**：token 在 run 结束才记录，并发请求可能略微超出；要精确需 Redis 计数。
+- 没有取消正在运行的 run、没有删除项目、没有流式展示模型的"思考/文字"、移动端只做了基础适配。
+- 浏览器端到端检查是我手工用 Playwright 脚本跑的，**没有放进仓库的自动化测试**；仓库里自动化的是后端测试 + CI 镜像冒烟。
+
+## 后续扩展与优先级
+
+| 优先级 | 事项 | 原因 |
+|---|---|---|
+| P0 | 引入 Alembic 迁移 | 现在改表要手工，是上线后最大的运维风险 |
+| P0 | 把浏览器端到端检查固化为 CI 中的 Playwright 用例 | 目前最关键的"预览能跑 + 自动修复"只靠手工验证 |
+| P1 | 取消运行中的 run；删除项目；run 失败后的"重试" | 用户可控性；现在失败后只能用同样需求重新生成 |
+| P1 | 任务执行换成队列 + worker；Redis 计数限流 | 支持多实例与精确限额 |
+| P1 | 生成质量：把 Checker 扩展为真实的 `tsc` 类型检查 / 构建检查，失败回传 Engineer | 比静态 import 检查更早抓到错误，减少"先崩再修"的体验 |
+| P2 | `PreviewRuntime` 的远程沙箱实现 | 摆脱 CDN 依赖，可支持后端代码 / 更多依赖 |
+| P2 | 流式展示模型输出、对话式澄清需求、模板库 | 体验提升 |
+| P3 | 账号体系与跨设备项目同步 | 目前按匿名 cookie 归属，换浏览器看不到旧项目 |
 
 ## 本地运行
 
 ```bash
-docker compose up -d db                      # 本地 Postgres
+docker compose up -d db                      # 本地 Postgres（或在 .env 里改用 SQLite，见下）
 cp .env.example .env                         # 填 LLM_API_KEY；无 key 可设 LLM_PROVIDER=demo
 cd backend && uv sync && uv run uvicorn app.main:app --reload
 cd frontend && npm install && npm run dev    # http://localhost:5173，/api 代理到 :8000
 scripts/smoke.sh                             # 用 curl 跑通 create + SSE + 回放
-cd backend && uv run pytest                  # 测试（SQLite，无需外部依赖）
+cd backend && uv run pytest                  # 测试用 SQLite，不读取 .env，无需任何外部服务
 ```
 
-## 延展能力：发布与导出
+不想装 Postgres：`.env` 里写 `DATABASE_URL=sqlite+aiosqlite:///./dev.db`（仅本地开发/测试；生产镜像不含 SQLite 驱动）。
 
-- `POST /api/projects/:id/publish` 生成稳定的公开链接 `/p/<slug>`；发布的是**快照**（固定在发布时的版本），之后继续迭代不会影响公开页，再次发布才更新（链接不变）。`DELETE` 取消发布。公开页只读，不需要 cookie，通过 `GET /api/p/:slug` 取数据。
-- `GET /api/projects/:id/export` 下载 zip：不只是生成的文件，还带 `package.json`、Vite / Tailwind / TS 配置和入口，解压后 `npm install && npm run dev` 即可运行（已实测 install + build 通过）。
+## 限流与预算配置
 
-## 限流与预算（`backend/app/services/limits.py`）
-
-数据全部从 `runs` 表算出，没有额外状态要同步。从便宜到贵依次检查：
-
-1. `DAILY_RUN_LIMIT`：全局每个 UTC 日的 run 数上限（用免费模型时保护共享的每日额度）。
-2. `DAILY_BUDGET_USD`：全局每日预算，由记录的 token 数 × `LLM_PRICE_*` 估算。
-3. `RATE_LIMIT_PER_HOUR`：每个匿名 ID 每小时的生成/修改次数；同一 IP 为其 3 倍（同一出口 IP 下可能有多人）。自动修复不计入个人限额，但计入全局限额。
-
-超限返回 `429` + `Retry-After`，页面直接显示中文提示。IP 取 `X-Forwarded-For` 从右数第 `TRUSTED_PROXY_HOPS` 个（最左边的值可被客户端伪造）。
-已知近似：token 在 run 结束时才记录，并发请求可能略微超出限额；要精确需换 Redis 计数。
+`DAILY_RUN_LIMIT`（全局每日 run 数，用免费模型时保护共享额度）· `DAILY_BUDGET_USD` + `LLM_PRICE_IN_PER_M/OUT_PER_M`（全局每日预算；免费模型把单价设为 0）· `RATE_LIMIT_PER_HOUR`（每匿名 ID 每小时次数）· `TRUSTED_PROXY_HOPS`。完整变量与"零成本预设"见 `.env.example`。
 
 ## CI 与锁文件
 
-`.github/workflows/ci.yml` 在每次推送时跑：后端 ruff + pytest、前端类型检查 + 构建、以及**构建部署用的 Docker 镜像并对着真实 Postgres 冒烟**（健康检查、前端托管、SPA 回退、完整的 create + SSE 流程）。
+`.github/workflows/ci.yml` 每次推送运行：后端 ruff + pytest、前端类型检查 + 构建、以及**构建部署用的镜像并对着真实 Postgres 冒烟**（健康检查、前端托管、SPA 回退、完整的 create + SSE 流程）。
 
-`backend/uv.lock` 和 `frontend/package-lock.json` 必须指向公共源（`pypi.org` / `registry.npmjs.org`）：`pyproject.toml` 与 `frontend/.npmrc` 已显式声明，防止开发者本机配置的私有镜像地址被写进锁文件（那样公网构建会 401，还会泄漏内部域名）。
+`backend/uv.lock` 与 `frontend/package-lock.json` 必须指向公共源：`pyproject.toml` 与 `frontend/.npmrc` 已显式声明，防止开发者本机的私有镜像地址被写进锁文件（那样公网构建会 401，还会泄漏内部域名）。
 
 ## 部署
 
@@ -64,7 +141,7 @@ cd backend && uv run pytest                  # 测试（SQLite，无需外部依
 
 **零成本方案**：Render 免费 Web 服务（`render.yaml`，无需信用卡）+ Neon 免费 Postgres + OpenRouter `:free` 模型。
 - Render 免费实例闲置 15 分钟休眠，唤醒约 1 分钟；可用 cron-job.org 每 10 分钟请求 `/api/health` 保活。
-- 免费模型约 50 次请求/天（账号级），一次生成消耗 2–8 次；按 `.env.example` 末尾的预设限制 `DAILY_RUN_LIMIT`。
 - 不要用 Render 自带的免费 Postgres（30 天过期）。
+- Neon 的 `sslmode=require&channel_binding=require` 连接串会被自动转换为 asyncpg 兼容形式。
 
-**Railway**：新账号有一次性 $5 / 30 天试用额度（无需信用卡）；`railway.json` 已配置，Postgres 用其插件。
+**Railway**：`railway.json` 已配置；新账号有一次性 $5 / 30 天试用额度，Postgres 用其插件。
