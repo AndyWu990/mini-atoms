@@ -143,5 +143,7 @@ cd backend && uv run pytest                  # 测试用 SQLite，不读取 .env
 - Render 免费实例闲置 15 分钟休眠，唤醒约 1 分钟；可用 cron-job.org 每 10 分钟请求 `/api/health` 保活。
 - 不要用 Render 自带的免费 Postgres（30 天过期）。
 - Neon 的 `sslmode=require&channel_binding=require` 连接串会被自动转换为 asyncpg 兼容形式。
+- `render.yaml` 里只有 `DATABASE_URL` 和 `LLM_API_KEY` 两个机密需要在控制台填写，其余（含免费模型 ID 和备选链）已预设。免费模型 ID 更替很快，失效时改三个 `LLM_MODEL_*` 即可。
+- **部署后必查：限流用的客户端 IP 是否正确。** 跑一次生成后，在 Neon 的 SQL 编辑器执行 `select client_ip from runs order by created_at desc limit 3;`，应该是你自己的公网 IP。如果是平台代理的 IP（所有人共用一个地址，会被同 IP 限额集体限流），把 `TRUSTED_PROXY_HOPS` 调大（Render 前面若有两层代理则设 2）。
 
 **Railway**：`railway.json` 已配置；新账号有一次性 $5 / 30 天试用额度，Postgres 用其插件。
