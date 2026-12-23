@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     #   DeepSeek / Zhipu GLM:  {"thinking": {"type": "disabled"}}   (thinking + tools needs extra care)
     #   Alibaba Qwen (DashScope): {"enable_thinking": false}
     llm_extra_body: str = ""
+    # Ask for several tool calls per response (the Engineer then writes many files per round-trip
+    # instead of one, which is the main lever for speed). None = auto: on for OpenRouter only,
+    # because other vendors may reject the field. Set true for vendors that document it (Qwen, DeepSeek).
+    llm_parallel_tool_calls: bool | None = None
     # Seconds to wait before each retry when the provider is rate-limited / unavailable.
     llm_retry_delays: str = "3,8,15"
     planner_timeout_seconds: int = 45  # the Planner is optional: never let it eat the run budget

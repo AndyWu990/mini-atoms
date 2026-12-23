@@ -37,11 +37,13 @@ class OpenAICompatProvider:
         fallbacks: list[str] | None = None,
         retry_delays: list[float] | None = None,
         extra_body: dict[str, Any] | None = None,
+        parallel_tool_calls: bool | None = None,
     ):
         # `models` (fallback chain) and `parallel_tool_calls` are OpenRouter features; other
         # OpenAI-compatible vendors may reject unknown fields, so only send them there.
         self._is_openrouter = "openrouter.ai" in base_url
         self._extra_body = dict(extra_body or {})
+        self._parallel = self._is_openrouter if parallel_tool_calls is None else parallel_tool_calls
         self._fallbacks = fallbacks or []
         self._retry_delays = [3.0, 8.0, 15.0] if retry_delays is None else retry_delays
         self._configured = bool(api_key)
@@ -97,8 +99,8 @@ class OpenAICompatProvider:
         }
         if tools:
             kwargs["tools"] = tools
-            if self._is_openrouter:
-                # Ask for several tool calls per response (one file per round-trip is slow).
+            if self._parallel:
+                # Several tool calls per response (one file per round-trip is slow).
                 kwargs["parallel_tool_calls"] = True
         extra_body = dict(self._extra_body)
         if self._fallbacks and self._is_openrouter:

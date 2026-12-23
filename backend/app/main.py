@@ -28,6 +28,7 @@ def build_llm(settings: Settings) -> LLMProvider:
         fallbacks=settings.llm_fallbacks,
         retry_delays=settings.llm_retry_delay_list,
         extra_body=settings.llm_extra_body_dict,
+        parallel_tool_calls=settings.llm_parallel_tool_calls,
     )
 
 

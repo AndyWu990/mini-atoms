@@ -160,6 +160,7 @@ cd backend && uv run pytest                  # 测试用 SQLite，不读取 .env
 
 - **思考模式要关掉**：DeepSeek / 智谱 GLM 默认开启思考模式，而"带工具的多轮对话必须回传 `reasoning_content`，否则 400"（DeepSeek 官方文档原文），我们的 Engineer 是多轮工具调用，所以用 `LLM_EXTRA_BODY={"thinking": {"type": "disabled"}}` 关闭；关掉也更快、更省。
 - **OpenRouter 专属功能自动只在 OpenRouter 上启用**：备选模型链（`LLM_MODEL_FALLBACKS`）和 `parallel_tool_calls` 不会发给其他厂商，国内厂商请把 `LLM_MODEL_FALLBACKS` 留空。
+- **并行工具调用**：`LLM_PARALLEL_TOOL_CALLS=true` 让模型一次响应里写多个文件（默认只对 OpenRouter 开启）；免费模型每轮只写一个文件是超时的主因，支持该参数的厂商（千问、DeepSeek）建议打开。
 - **价格按美元配置**：`LLM_PRICE_IN_PER_M / OUT_PER_M` 用来估算每日预算，按厂商标价的美元值填（人民币价格先换算）。
 - 单元测试覆盖了请求字段的构造；**不同厂商的真实行为请以首次冒烟为准**（`scripts/smoke.sh`）。
 

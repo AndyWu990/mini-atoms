@@ -249,3 +249,35 @@ async def test_non_openrouter_vendors_only_get_the_generic_fields():
         "models": ["a/b", "backup/model"],
     }
     assert seen["parallel_tool_calls"] is True
+
+
+async def test_parallel_tool_calls_can_be_forced_on_or_off():
+    seen = {}
+
+    async def create(**kwargs):
+        seen.clear()
+        seen.update(kwargs)
+        return one_chunk_stream()
+
+    def make(base_url, flag):
+        p = OpenAICompatProvider(
+            base_url=base_url, api_key="k", retry_delays=[], parallel_tool_calls=flag
+        )
+        p._client = SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+        )
+        return p
+
+    tools = [{"type": "function", "function": {"name": "f", "parameters": {}}}]
+    await make("https://dashscope.aliyuncs.com/compatible-mode/v1", True).chat(
+        model="qwen3.8-flash", messages=[], max_tokens=5, tools=tools
+    )
+    assert seen["parallel_tool_calls"] is True
+    await make("https://openrouter.ai/api/v1", False).chat(
+        model="m", messages=[], max_tokens=5, tools=tools
+    )
+    assert "parallel_tool_calls" not in seen
+    await make("https://api.deepseek.com", None).chat(
+        model="m", messages=[], max_tokens=5, tools=tools
+    )
+    assert "parallel_tool_calls" not in seen  # auto = OpenRouter only
