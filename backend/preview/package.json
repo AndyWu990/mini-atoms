@@ -1,0 +1,14 @@
+{
+  "name": "mini-atoms-preview-deps",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Pinned dependencies + esbuild for the server-side fallback preview. Versions must match the Sandpack path (frontend/src/lib/sandbox.ts).",
+  "dependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "lucide-react": "0.460.0",
+    "recharts": "2.13.3",
+    "date-fns": "4.1.0",
+    "esbuild": "0.24.2"
+  }
+}

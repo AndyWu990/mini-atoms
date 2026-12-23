@@ -51,6 +51,11 @@ class Settings(BaseSettings):
     llm_price_out_per_m: float = 15.0
     trusted_proxy_hops: int = 1  # reverse proxies in front of us; 0 = use the socket address
 
+    # Server-side fallback preview (esbuild). None = backend/preview (repo) or /app/preview (image).
+    preview_dir: str | None = None
+    preview_build_timeout_seconds: int = 30
+    preview_concurrency: int = 2
+
     # Generated project limits (enforced by the Checker)
     max_files: int = 25
     max_file_bytes: int = 40_000

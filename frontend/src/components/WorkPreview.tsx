@@ -4,7 +4,7 @@ import {
   SandpackProvider,
   useSandpack,
 } from "@codesandbox/sandpack-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { RuntimeErrorItem } from "../lib/api";
 import { SANDBOX_DEPENDENCIES, SANDBOX_EXTERNAL_RESOURCES, toRuntimeError } from "../lib/sandbox";
 
@@ -23,14 +23,27 @@ export interface PreviewRuntimeProps {
   tab: Tab;
   /** Compile/runtime errors from the running app. Only the current version passes this. */
   onRuntimeErrors?: (errors: RuntimeErrorItem[]) => void;
+  /**
+   * Optional same-origin URL of a server-built copy of the app. When the primary runtime cannot load
+   * (e.g. codesandbox.io blocked) the component falls back to showing it in a sandboxed iframe.
+   */
+  previewUrl?: string;
 }
 
 /**
  * Sandpack implementation of PreviewRuntime. One SandpackProvider hosts both the preview and
  * the code viewer; the tabs only toggle visibility, so switching tabs never restarts the bundler.
  */
-export function WorkPreview({ versionKey, files, tab, onRuntimeErrors }: PreviewRuntimeProps) {
+export function WorkPreview({ versionKey, files, tab, onRuntimeErrors, previewUrl }: PreviewRuntimeProps) {
   const paths = Object.keys(files).sort((a, b) => (a === "/App.tsx" ? -1 : b === "/App.tsx" ? 1 : a.localeCompare(b)));
+  const [fallback, setFallback] = useState(false);
+  const [autoSwitch, setAutoSwitch] = useState(true);
+  useEffect(() => {
+    // A new version always tries the primary runtime first.
+    setFallback(false);
+    setAutoSwitch(true);
+  }, [versionKey]);
+
   return (
     <SandpackProvider
       key={versionKey}
@@ -50,18 +63,146 @@ export function WorkPreview({ versionKey, files, tab, onRuntimeErrors }: Preview
     >
       <ErrorReporter onErrors={onRuntimeErrors} />
       <div className={tab === "preview" ? "relative h-full" : "hidden"}>
-        <TimeoutHint />
-        <SandpackPreview
-          showNavigator={false}
-          showOpenInCodeSandbox={false}
-          showRefreshButton
-          style={{ height: "100%" }}
-        />
+        {fallback && previewUrl ? (
+          <ServerPreview
+            url={previewUrl}
+            onErrors={onRuntimeErrors}
+            onBack={() => {
+              setAutoSwitch(false);
+              setFallback(false);
+            }}
+          />
+        ) : (
+          <>
+            <LoadWatcher
+              enabled={!!previewUrl}
+              autoSwitch={autoSwitch}
+              onSwitch={() => setFallback(true)}
+            />
+            <TimeoutHint />
+            <SandpackPreview
+              showNavigator={false}
+              showOpenInCodeSandbox={false}
+              showRefreshButton
+              style={{ height: "100%" }}
+            />
+          </>
+        )}
       </div>
       <div className={tab === "code" ? "h-full" : "hidden"}>
         <CodeBrowser paths={paths} />
       </div>
     </SandpackProvider>
+  );
+}
+
+const SLOW_AFTER_MS = 10_000; // offer the backup preview
+const AUTO_SWITCH_AFTER_MS = 25_000; // and use it automatically
+
+/** Watches the primary runtime; if it has not finished loading, offers / performs the fallback. */
+function LoadWatcher({
+  enabled,
+  autoSwitch,
+  onSwitch,
+}: {
+  enabled: boolean;
+  autoSwitch: boolean;
+  onSwitch: () => void;
+}) {
+  const { sandpack, listen } = useSandpack();
+  const [loaded, setLoaded] = useState(false);
+  const [slow, setSlow] = useState(false);
+  const switchRef = useRef(onSwitch);
+  switchRef.current = onSwitch;
+
+  useEffect(() => listen((msg) => msg.type === "done" && setLoaded(true)), [listen]);
+
+  useEffect(() => {
+    if (!enabled || loaded) return;
+    const slowTimer = setTimeout(() => setSlow(true), SLOW_AFTER_MS);
+    const autoTimer = autoSwitch ? setTimeout(() => switchRef.current(), AUTO_SWITCH_AFTER_MS) : undefined;
+    return () => {
+      clearTimeout(slowTimer);
+      clearTimeout(autoTimer);
+    };
+  }, [enabled, loaded, autoSwitch]);
+
+  useEffect(() => {
+    if (enabled && autoSwitch && sandpack.status === "timeout") switchRef.current();
+  }, [enabled, autoSwitch, sandpack.status]);
+
+  if (!enabled || loaded || !slow) return null;
+  return (
+    <div className="absolute inset-x-3 top-3 z-20 flex items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs text-indigo-900 shadow">
+      <span>预览加载比较慢，可能是网络或浏览器扩展拦截了在线预览服务。</span>
+      <button
+        onClick={() => switchRef.current()}
+        className="shrink-0 rounded-md bg-indigo-600 px-2 py-1 font-medium text-white hover:bg-indigo-700"
+      >
+        使用备用预览
+      </button>
+    </div>
+  );
+}
+
+/**
+ * The same app, built on OUR server (no external CDN). It is generated code, so it runs in a sandboxed
+ * iframe WITHOUT allow-same-origin: a unique origin, no cookies, no access to our API. Runtime errors
+ * come back via postMessage and feed the same auto-fix flow as the Sandpack preview.
+ */
+function ServerPreview({
+  url,
+  onErrors,
+  onBack,
+}: {
+  url: string;
+  onErrors?: (errors: RuntimeErrorItem[]) => void;
+  onBack: () => void;
+}) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const cb = useRef(onErrors);
+  cb.current = onErrors;
+
+  useEffect(() => {
+    let buffer: RuntimeErrorItem[] = [];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onMessage = (e: MessageEvent) => {
+      const d = e.data;
+      if (e.source !== frame.current?.contentWindow || !d || d.source !== "mini-atoms-preview" || d.type !== "error") return;
+      // Line numbers point into the minified bundle, so only the message is useful.
+      const message = String(d.message ?? "Error").slice(0, 1800);
+      if (!buffer.some((x) => x.message === message)) buffer.push({ message });
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const batch = buffer.splice(0, 5);
+        buffer = [];
+        if (batch.length) cb.current?.(batch);
+      }, 1500);
+    };
+    window.addEventListener("message", onMessage);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      clearTimeout(timer);
+    };
+  }, [url]);
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-indigo-100 bg-indigo-50 px-3 py-1.5 text-xs text-indigo-900">
+        <span>备用预览（由服务器构建，不依赖外部网络）· 刷新页面后数据不会保留</span>
+        <button onClick={onBack} className="shrink-0 font-medium underline">
+          切回在线预览
+        </button>
+      </div>
+      <iframe
+        ref={frame}
+        key={url}
+        src={url}
+        title="server preview"
+        sandbox="allow-scripts allow-forms allow-modals allow-popups"
+        className="min-h-0 w-full flex-1 border-0 bg-white"
+      />
+    </div>
   );
 }
 

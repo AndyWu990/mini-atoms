@@ -6,7 +6,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import projects, public, runs
+from app.api import preview, projects, public, runs
 from app.config import Settings, get_settings
 from app.db import Base, make_engine, make_sessionmaker
 from app.events import EventBus
@@ -15,6 +15,7 @@ from app.llm.demo import DemoProvider
 from app.llm.openai_provider import OpenAICompatProvider
 from app.owner import OwnerMiddleware
 from app.services.execution import ExecutionDeps, InProcessExecutor, fail_orphaned_runs
+from app.services.preview import PreviewBuilder
 
 logger = logging.getLogger("mini_atoms")
 
@@ -53,6 +54,15 @@ def create_app(settings: Settings | None = None, llm: LLMProvider | None = None)
         app.state.sessionmaker = sessionmaker
         app.state.bus = bus
         app.state.executor = InProcessExecutor(deps)
+        app.state.preview = PreviewBuilder(
+            settings.preview_dir,
+            timeout=settings.preview_build_timeout_seconds,
+            concurrency=settings.preview_concurrency,
+        )
+        if not app.state.preview.available:
+            logger.warning(
+                "server-side preview disabled: esbuild / node_modules / tailwind script missing"
+            )
 
         orphaned = await fail_orphaned_runs(sessionmaker)
         if orphaned:
@@ -71,6 +81,7 @@ def create_app(settings: Settings | None = None, llm: LLMProvider | None = None)
     app.include_router(projects.router)
     app.include_router(runs.router)
     app.include_router(public.router)
+    app.include_router(preview.router)
 
     _mount_frontend(app, settings)
     return app

@@ -55,8 +55,8 @@ backend/app/
   api/           projects.py  runs.py（SSE、runtime-errors）  public.py（/api/p/:slug）
   agent/         planner  engineer  checker  save  pipeline  prompts  workspace
   llm/           base.py（LLMProvider 接口）  openai_provider.py  demo.py（离线）
-  services/      execution.py（RunExecutor）  limits.py（限流与预算）  export.py（zip）
-  tests/         40 多个 pytest（假 LLM 覆盖全流程，不依赖网络和数据库服务）
+  services/      preview.py（服务端 esbuild 备用预览）  execution.py（RunExecutor）  limits.py（限流与预算）  export.py（zip）
+  tests/         50 多个 pytest（假 LLM 覆盖全流程，不依赖网络和数据库服务）
 frontend/src/    pages/（Home Workspace PublicPage）  components/  lib/（api events timeline sandbox）
 ```
 
@@ -89,7 +89,7 @@ frontend/src/    pages/（Home Workspace PublicPage）  components/  lib/（api 
 
 **7. 限流与成本保护全部基于 `runs` 表。** 三层（便宜到贵）：全局每日 run 数 → 全局每日预算（token × 单价估算）→ 每个匿名 ID 每小时次数（同 IP 为 3 倍，自动修复不计入个人额度但计入全局）。超限返回 `429 + Retry-After`，页面直接显示中文提示。IP 取 `X-Forwarded-For` **从右数**第 `TRUSTED_PROXY_HOPS` 个，因为最左边的值可被客户端伪造（有测试）。另有单次 run 超时 180 秒、`max_tokens`、并发信号量、Key 只在服务端。
 
-**8. 预览在浏览器里用 Sandpack，不在服务端跑沙箱。** 取舍：零服务端成本、天然隔离，代价是依赖外部 CDN（Sandpack 打包器、Tailwind Play CDN），离线/受限网络下预览不可用；依赖限定在白名单（`react`、`lucide-react`、`recharts`、`date-fns`）。这个取舍换来了在有限时间内可交付的完整闭环；`PreviewRuntime` 是以后换成远程沙箱的接缝（见下）。
+**8. 预览首选浏览器里的 Sandpack，失败时自动切到服务端构建的备用预览。** Sandpack 的好处是零服务端成本、天然隔离，代价是它要从 `codesandbox.io` 下载打包器和依赖，被广告拦截 / 代理 / 网络挡住时预览完全不可用（上线后我在自己的浏览器里就遇到了，评审也可能遇到）。所以加了备用路径：加载超过 10 秒给出"使用备用预览"按钮，25 秒仍未加载或 Sandpack 超时则自动切换。备用预览由服务端用 esbuild（静态原生二进制，运行时不需要 Node）把同一份代码构建成**一个自包含的 HTML**，React / recharts / lucide-react / date-fns 来自镜像里固定版本的 node_modules，Tailwind 的 Play 脚本也放在仓库里由自己托管，**全程不访问任何外部域名**。安全上，这段 HTML 里是 LLM 写的代码，所以响应头带 `Content-Security-Policy: sandbox`（不含 `allow-same-origin`），前端 iframe 同样不授予同源，生成的代码拿不到访客的 cookie、调不了我们的 API；构建子进程只拿到最小环境变量，不会看到 `LLM_API_KEY` 等密钥；预览只对所有者或已发布的版本开放。代价：沙箱里没有真正的 `localStorage`，用内存实现代替，**备用预览刷新后数据不保留**（界面上有标注）；镜像多出约 100 MB；esbuild 只打包不做类型检查。
 
 **9. 建表用 `create_all`，没有迁移工具。** 在这个范围内足够，且每次启动幂等；代价是改表需要手工处理。这是我认为后续最该补的工程项之一（见优先级）。
 
@@ -163,6 +163,15 @@ cd backend && uv run pytest                  # 测试用 SQLite，不读取 .env
 - **并行工具调用**：`LLM_PARALLEL_TOOL_CALLS=true` 让模型一次响应里写多个文件（默认只对 OpenRouter 开启）；免费模型每轮只写一个文件是超时的主因，支持该参数的厂商（千问、DeepSeek）建议打开。
 - **价格按美元配置**：`LLM_PRICE_IN_PER_M / OUT_PER_M` 用来估算每日预算，按厂商标价的美元值填（人民币价格先换算）。
 - 单元测试覆盖了请求字段的构造；**不同厂商的真实行为请以首次冒烟为准**（`scripts/smoke.sh`）。
+
+## 备用预览：本地启用与验证
+
+```bash
+cd backend/preview && npm ci     # 安装 esbuild 和固定版本的依赖（版本须与 frontend/src/lib/sandbox.ts 一致）
+cd .. && uv run pytest           # 没装时相关测试会自动跳过
+```
+
+端到端验证（真实 Chrome）：同时拦截 `codesandbox.io` 和 `cdn.tailwindcss.com` 后，加载慢时出现切换按钮、约 25 秒自动切换；沙箱 iframe 内应用正常渲染且 Tailwind 样式生效；应用在备用预览里崩溃 → 报错经 `postMessage` 回传 → 只上报一次 → 自动修复 → 预览变成修复后的版本。正常网络下不会误触发。CI 还会在镜像里构建并请求这个预览。
 
 ## CI 与锁文件
 

@@ -231,6 +231,7 @@ export default function Workspace() {
                 versionKey={shown.id}
                 files={shown.files}
                 tab={tab}
+                previewUrl={`/api/preview/${shown.id}`}
                 onRuntimeErrors={viewing ? undefined : onRuntimeErrors}
               />
             )}

@@ -24,3 +24,12 @@ d = json.load(sys.stdin)
 v = d["current_version"]
 print("version", v["number"], "-", v["summary"]) if v else print("no version:", d["runs"][-1]["error"])
 for p, c in (v["files"].items() if v else []): print(" ", p, len(c), "bytes")'
+
+if [ "${EXPECT_PREVIEW:-0}" = "1" ]; then
+  echo "# server-side preview (EXPECT_PREVIEW=1)"
+  VID=$(curl -fsS -b "$JAR" "$BASE/api/projects/$PID" | python3 -c 'import sys,json;print(json.load(sys.stdin)["current_version"]["id"])')
+  curl -fsS -D - -o /dev/null -b "$JAR" "$BASE/api/preview/$VID" | grep -iE '^(HTTP|content-security-policy)'
+  curl -fsS -b "$JAR" "$BASE/api/preview/$VID" | grep -q 'id="root"'
+  curl -fsS -o /dev/null "$BASE/api/preview-assets/tailwind.js"
+  echo "preview ok"
+fi

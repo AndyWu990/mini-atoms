@@ -13,6 +13,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/preview/package-lock.json
+      # esbuild + pinned packages used by the server-side preview tests
+      - run: npm ci
+        working-directory: backend/preview
       - run: uv sync --frozen
       - run: uv run ruff check .
       - run: uv run pytest -q
@@ -59,6 +67,7 @@ jobs:
           curl -fs localhost:8000/api/health
           curl -fs localhost:8000/ | grep -q '<div id="root">'
           curl -fs localhost:8000/p/anything | grep -q '<div id="root">'
-          scripts/smoke.sh http://localhost:8000 > /dev/null
+          # also builds and serves the server-side fallback preview from inside the image
+          EXPECT_PREVIEW=1 scripts/smoke.sh http://localhost:8000 > /dev/null
       - if: failure()
         run: docker logs app

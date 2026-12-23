@@ -63,7 +63,12 @@ export default function PublicPage() {
         </Link>
       </header>
       <main className="min-h-0 flex-1">
-        <WorkPreview versionKey={`${app.slug}-${app.version_number}`} files={app.files} tab={tab} />
+        <WorkPreview
+          versionKey={`${app.slug}-${app.version_number}`}
+          files={app.files}
+          tab={tab}
+          previewUrl={`/api/p/${encodeURIComponent(app.slug)}/preview`}
+        />
       </main>
     </div>
   );
