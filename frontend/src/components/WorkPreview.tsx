@@ -77,8 +77,9 @@ function TimeoutHint() {
     <div className="absolute inset-x-3 bottom-3 z-10 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 shadow">
       <p className="font-medium">预览加载超时（不是生成失败，代码已经保存）</p>
       <p className="mt-1">
-        预览需要从 codesandbox.io 下载运行环境，可能被网络、代理或浏览器扩展（广告拦截、隐私保护）拦住了。可以试试：
-        点上方的 Try again / 刷新页面；换一个无痕窗口；关掉拦截类扩展。也可以先去「代码」页查看，或点右上角「下载」在本地运行。
+        预览需要从 codesandbox.io 下载运行环境，可能被网络、代理或浏览器扩展（广告拦截、隐私保护）拦住了。
+        「Try again」只有在拦截解除之后才有用（不用刷新页面），否则会再等一轮后重新超时。建议：先用无痕窗口打开试试；
+        或关掉拦截类扩展 / 换一个浏览器。也可以先去「代码」页查看，或点右上角「下载」在本地运行。
       </p>
     </div>
   );
