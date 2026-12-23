@@ -6,7 +6,7 @@
 
 - 在线地址：https://mini-atoms-production.up.railway.app （Railway 试用额度部署，数据库在 Neon；试用期内常驻在线，试用结束后需切到 Free 计划并重新部署，Free 计划下闲置 5–10 分钟会休眠、首次访问需等待唤醒，见「部署」）
 - 流程：`Planner（需求说明 JSON）→ Engineer（工具调用写文件）→ Checker（静态校验，失败回传重试一次）→ 保存版本`
-- 栈：Vite + React + TS + Tailwind + Sandpack ｜ FastAPI + SQLAlchemy(async) + Postgres ｜ OpenAI 兼容接口（OpenRouter）｜ 单容器部署
+- 栈：Vite + React + TS + Tailwind + Sandpack ｜ FastAPI + SQLAlchemy(async) + Postgres ｜ OpenAI 兼容接口（线上用 DeepSeek，也可换 OpenRouter / 千问 / 智谱）｜ 单容器部署
 
 ## 截图
 
@@ -14,7 +14,7 @@
 
 ![生成与预览](docs/screenshots/generate-and-preview.png)
 
-**需求规划卡片与文件写入时间线**（真实免费模型生成的番茄钟）：
+**需求规划卡片与文件写入时间线**（早期用真实免费模型生成的番茄钟）：
 
 ![规划与时间线](docs/screenshots/planner-and-timeline.png)
 
@@ -25,9 +25,9 @@
 ## 评审体验提示
 
 - **建议路径**：首页点一个示例需求 → 看左侧时间线实时推进 → 在预览里操作生成的应用 → 在输入框提出修改（例如"加个深色模式"）→ 切到「版本」页回滚 → 点「发布」拿到公开链接 → 点「下载」。
-- **生成耗时**：一次生成约 1 分钟左右，取决于免费模型当时的负载；过程中刷新页面不会丢失进度，时间线会从事件日志回放。
-- **额度有限**：为了保护免费模型的共享额度，设置了全局每日生成次数上限和每人每小时次数上限；超限时页面会直接提示。如果看到「模型服务额度已用完或触发限流」，是上游免费模型池被限流，稍等片刻重试即可，系统已配置备选模型自动切换。
-- **首次打开可能稍慢**：服务在试用期内常驻在线；试用结束后若转为 Free 计划，闲置休眠后的第一个请求需要等待唤醒（偶尔返回 502，刷新即可）。预览依赖外部 CDN（Sandpack 打包器、Tailwind），首次加载需要几秒。
+- **生成耗时**：线上用 DeepSeek（`deepseek-flash`），一次生成约 30–75 秒（本地实测 20–33 秒，线上更慢，原因未确认，可能是机房到模型服务的网络）；过程中刷新页面不会丢失进度，时间线会从事件日志回放。
+- **额度有限**：每人每小时最多 5 次生成，全站每日有费用预算上限（默认 1 美元，约 50 次生成）；超限时页面会直接提示。一次生成实测约 2–4.5 万输入、1 万左右输出 token，按 DeepSeek 标价约 0.02 美元。
+- **首次打开可能稍慢**：服务在试用期内常驻在线；试用结束后若转为 Free 计划，闲置休眠后的第一个请求需要等待唤醒（偶尔返回 502，刷新即可）。预览优先用 Sandpack（依赖 codesandbox.io），加载慢或被拦截时会自动切到服务端构建的备用预览（见取舍 8）。
 
 ## 架构
 
@@ -35,7 +35,7 @@
 浏览器                                     FastAPI（一个进程）                    外部
 ┌──────────────────────┐   POST /projects   ┌───────────────────────────┐
 │ 首页 / 工作区 / 公开页 │ ───────────────▶ │ API ─▶ RunExecutor          │      ┌────────────┐
-│                      │                  │        │ asyncio 任务+信号量  │ ───▶ │ LLMProvider │ OpenRouter
+│                      │                  │        │ asyncio 任务+信号量  │ ───▶ │ LLMProvider │ DeepSeek 等
 │  时间线 ◀── SSE ──────┼── events?after ──│ SSE ◀─ run_events（DB）      │      └────────────┘
 │  Sandpack 预览        │                  │        ▲ 写事件 → 唤醒 SSE   │
 │   └ 编译/运行报错 ────┼─ runtime-errors ▶│ 自动修复 run（同一版本链≤2次）│      ┌────────────┐
@@ -99,7 +99,7 @@ frontend/src/    pages/（Home Workspace PublicPage）  components/  lib/（api 
 
 | 扩展点 | 现状 | 如何替换 |
 |---|---|---|
-| **LLMProvider** | `llm/base.py` 的 `Protocol`：`chat(model, messages, tools, max_tokens, on_event)`，流式事件为 `ToolCallDelta/Done`。实现：OpenAI 兼容（OpenRouter）、离线 demo | 新增实现并在 `main.build_llm` 选择；支持备选模型链（`LLM_MODEL_FALLBACKS`） |
+| **LLMProvider** | `llm/base.py` 的 `Protocol`：`chat(model, messages, tools, max_tokens, on_event)`，流式事件为 `ToolCallDelta/Done`。实现：OpenAI 兼容（DeepSeek / OpenRouter / 千问等）、离线 demo | 新增实现并在 `main.build_llm` 选择；支持备选模型链（`LLM_MODEL_FALLBACKS`） |
 | **可插拔 Agent 步骤** | `agent/types.py` 的 `Step` 协议，`pipeline.py` 的 `pipeline_for` 返回步骤列表 | 新增 `Step.run(ctx)`（如 Reviewer、截图视觉检查）放进列表即可，步骤共享 `RunContext` |
 | **PreviewRuntime** | `frontend/src/components/WorkPreview.tsx` 导出的 `PreviewRuntimeProps` 契约；页面只依赖它，Sandpack 是其中一个实现 | 用同一契约实现"远程沙箱 iframe"（容器/E2B 提供 URL），并把 `onRuntimeErrors` 接到其错误回传 |
 | **任务执行** | `services/execution.py` 的 `RunExecutor` 协议（`submit/shutdown`），`InProcessExecutor` 用 asyncio 任务 + 信号量 | 换成"入队 run_id，worker 调用 `execute_run`"：run、事件、版本全在 DB，SSE 不需要改 |
@@ -111,17 +111,17 @@ frontend/src/    pages/（Home Workspace PublicPage）  components/  lib/（api 
 - 自动修复闭环：用"故意运行时崩溃"的脚本化 LLM 在真实浏览器里验证：Sandpack 报错 → 只上报一次 → fix run → 新版本 → 预览自动更新。
 - 版本查看与回滚；发布（快照）与取消发布；下载 zip（解压后 `npm install && npm run build` 实测通过）。
 - 限流 / 预算 / 超时 / 并发控制（单元测试覆盖，含 IP 伪造）。
-- 真实模型：用 OpenRouter 免费模型跑通完整生成（约 1 分钟，8 个文件，预览无报错，Checker 重试生效）。
+- 真实模型：线上用 DeepSeek `deepseek-flash`。本地用真实浏览器连续跑了 2048 / 番茄钟 / 记账本 / 习惯打卡 / 看板各 2 轮，全部一次成功、无重试、无 429、预览无运行时报错（耗时 20–33 秒）；线上冒烟 2 次成功（54–73 秒）。此前用 OpenRouter 免费模型也跑通过，但慢且常被限流。样本很小，不代表稳定性统计。
 - 后端 40 多个测试；GitHub Actions 在干净网络里构建部署镜像并对着真实 Postgres 冒烟，已通过。
 
 **已知限制（诚实说明）**
-- **免费模型不稳定**：OpenRouter 免费模型的上游共享池常被限流，且账号级约 50 次请求/天。已用备选模型链和每日 run 上限缓解，但评审集中使用时仍可能遇到"额度用完"提示。付费模型会明显更稳。
+- **依赖第三方模型服务**：现在用的是付费的 DeepSeek，实测稳定得多，但它出故障、余额耗尽或触发每日预算时，生成会失败（页面会有提示，可一键重试）。预算和余额需要人工关注。
+- **按量计费，没有账户体系**：限额按匿名 ID / IP 估算，防不住有意滥用，全局每日预算是最后一道保险。
 - **预览依赖外部 CDN**（见取舍 8）。
 - **单进程假设**：EventBus、信号量、孤儿 run 清理都假设单实例；多实例需先换执行器（见扩展点）。
 - **限额是近似的**：token 在 run 结束才记录，并发请求可能略微超出；要精确需 Redis 计数。
 - 没有取消正在运行的 run、没有删除项目、没有流式展示模型的"思考/文字"、移动端只做了基础适配。
-- **免费模型很慢**：实测约 45 token/秒、每次调用 25–30 秒，一次完整生成约 1.5–3 分钟，**非常接近单次 run 的 180 秒超时**（可用 `RUN_TIMEOUT_SECONDS` 调整，代价是占用并发更久）。我也试过换成更快的 `nemotron-3.5-super-vl`，但它是先长时间推理再回答的模型，写文件阶段 180 秒内没有产出，所以没有采用；备选链里的 GLM / Gemma 在测试时多次处于上游限流（429），备选链并不总是可用。
-- **免费模型的账号级每日额度是硬约束**：用完后任何重试都会失败，直到次日（UTC）重置。
+- **换成免费模型会明显变差**：之前用 OpenRouter `:free` 模型时实测约 45 token/秒、一次生成 1.5–3 分钟，非常接近 180 秒超时，上游共享池常被限流，账号级每天约 50 次请求。代码里保留了对它的韧性处理（退避重试、Planner 降级、备选模型链），但不建议用它做线上演示。
 - 浏览器端到端检查是我手工用 Playwright 脚本跑的，**没有放进仓库的自动化测试**；仓库里自动化的是后端测试 + CI 镜像冒烟。
 
 ## 后续扩展与优先级
@@ -152,7 +152,7 @@ cd backend && uv run pytest                  # 测试用 SQLite，不读取 .env
 
 ## 限流与预算配置
 
-`DAILY_RUN_LIMIT`（全局每日 run 数，用免费模型时保护共享额度）· `DAILY_BUDGET_USD` + `LLM_PRICE_IN_PER_M/OUT_PER_M`（全局每日预算；免费模型把单价设为 0）· `RATE_LIMIT_PER_HOUR`（每匿名 ID 每小时次数）· `TRUSTED_PROXY_HOPS`。完整变量与"零成本预设"见 `.env.example`。
+`DAILY_RUN_LIMIT`（全局每日 run 数，`0` 表示不限制；用免费模型时用它保护共享额度，线上用 DeepSeek 时靠预算控制）· `DAILY_BUDGET_USD` + `LLM_PRICE_IN_PER_M/OUT_PER_M`（全局每日预算；免费模型把单价设为 0）· `RATE_LIMIT_PER_HOUR`（每匿名 ID 每小时次数）· `TRUSTED_PROXY_HOPS`。完整变量与"零成本预设"见 `.env.example`。
 
 ## 换成国内模型（不用境外支付）
 
@@ -160,7 +160,7 @@ cd backend && uv run pytest                  # 测试用 SQLite，不读取 .env
 
 - **思考模式要关掉**：DeepSeek / 智谱 GLM 默认开启思考模式，而"带工具的多轮对话必须回传 `reasoning_content`，否则 400"（DeepSeek 官方文档原文），我们的 Engineer 是多轮工具调用，所以用 `LLM_EXTRA_BODY={"thinking": {"type": "disabled"}}` 关闭；关掉也更快、更省。
 - **OpenRouter 专属功能自动只在 OpenRouter 上启用**：备选模型链（`LLM_MODEL_FALLBACKS`）和 `parallel_tool_calls` 不会发给其他厂商，国内厂商请把 `LLM_MODEL_FALLBACKS` 留空。
-- **并行工具调用**：`LLM_PARALLEL_TOOL_CALLS=true` 让模型一次响应里写多个文件（默认只对 OpenRouter 开启）；免费模型每轮只写一个文件是超时的主因，支持该参数的厂商（千问、DeepSeek）建议打开。
+- **并行工具调用**：`LLM_PARALLEL_TOOL_CALLS=true` 让模型一次响应里写多个文件（默认只对 OpenRouter 开启）；免费模型每轮只写一个文件是它超时的主因。线上的 DeepSeek **没有打开**这个参数也只需 30–75 秒，我没有测试过打开后的效果。
 - **价格按美元配置**：`LLM_PRICE_IN_PER_M / OUT_PER_M` 用来估算每日预算，按厂商标价的美元值填（人民币价格先换算）。
 - 单元测试覆盖了请求字段的构造；**不同厂商的真实行为请以首次冒烟为准**（`scripts/smoke.sh`）。
 
@@ -181,13 +181,13 @@ cd .. && uv run pytest           # 没装时相关测试会自动跳过
 
 ## 部署
 
-镜像与平台无关（读取 `$PORT`，健康检查 `/api/health`），只需设置环境变量，见 `.env.example`。**当前线上实例**：Railway（新账号试用额度，无需信用卡；仓库根目录的 `railway.json` 指定用 Dockerfile 构建）+ Neon 免费 Postgres + OpenRouter `:free` 模型。
+镜像与平台无关（读取 `$PORT`，健康检查 `/api/health`），只需设置环境变量，见 `.env.example`。**当前线上实例**：Railway（新账号试用额度，无需信用卡；仓库根目录的 `railway.json` 指定用 Dockerfile 构建）+ Neon 免费 Postgres + DeepSeek（`deepseek-flash`，关闭思考模式；线上变量：`DAILY_BUDGET_USD=1`、`DAILY_RUN_LIMIT=0`、`RATE_LIMIT_PER_HOUR=5`）。
 
 部署步骤（Railway）：New Project → Deploy from GitHub repo（授权时只勾选本仓库）→ 在 Variables 的 RAW Editor 里粘贴 `.env.example` 所列变量（`DATABASE_URL` 用 Neon 的**直连**串，即主机名不含 `-pooler`）→ Settings → Networking → Generate Domain。
 
 其他平台的说明：
 - **Render 免费 Web 服务**现在创建服务时要求绑定信用卡（仅 $1 临时授权），所以没有采用。
 - **休眠与到期**（Railway 官方文档）：试用期内（30 天或 $5 额度先用完为止）服务不休眠；试用结束后服务停止，切换到 Free 计划（无需信用卡，每月 $5 用量）并重新部署即可恢复，此后服务闲置 5–10 分钟（以无出站流量计）会休眠，下一次请求唤醒，**首次请求可能慢，偶尔返回 502，刷新即可**。生成进行中有持续的出站流量，不会被休眠打断。
-- 免费模型约 50 次请求/天（账号级），一次生成消耗 2–8 次，因此用 `DAILY_RUN_LIMIT` 做全局保护。
+- 如果换回 OpenRouter 免费模型：账号级约 50 次请求/天，一次生成消耗 2–8 次，需要用 `DAILY_RUN_LIMIT` 做全局保护。
 - Neon 的 `sslmode=require&channel_binding=require` 连接串会被自动转换为 asyncpg 兼容形式；请用直连地址，池化地址（PgBouncer）与 asyncpg 的预编译语句组合我没有验证过。
 - **部署后必查：限流用的客户端 IP 是否正确。** 跑一次生成后，在 Neon 的 SQL 编辑器执行 `select client_ip from runs order by created_at desc limit 3;`，应该是你自己的公网 IP。如果是平台代理的 IP（所有人共用一个地址，会被同 IP 限额集体限流），把 `TRUSTED_PROXY_HOPS` 调大。
