@@ -3,7 +3,7 @@ from typing import Any
 
 from app.agent.prompts import ENGINEER_SYSTEM, build_engineer_prompt
 from app.agent.types import AgentError, RunContext
-from app.agent.workspace import ENTRY, PathError, normalize_path
+from app.agent.workspace import ENTRY, PathError, ReservedPathError, normalize_path
 from app.llm.base import StreamEvent, ToolCall, ToolCallDelta, ToolCallDone
 
 TOOLS: list[dict[str, Any]] = [
@@ -167,6 +167,13 @@ class EngineerStep:
                     return f"ERROR: {ENTRY} does not exist. Write it (default export of the root component), then call finish again."
                 ctx.summary = str(args.get("summary", "")).strip()[:1000] or "Done."
                 return "OK"
+        except ReservedPathError as e:
+            # The model wrote a file the sandbox provides anyway. Nothing is lost, so the timeline
+            # hides it (silent) and the model is told to move on rather than retry.
+            await ctx.emit(
+                "file.rejected", path=str(args.get("path", "")), reason=str(e), silent=True
+            )
+            return f"SKIPPED: {e}. Do not write it; continue with the remaining files."
         except PathError as e:
             await ctx.emit("file.rejected", path=str(args.get("path", "")), reason=str(e))
             return f"ERROR: {e}"

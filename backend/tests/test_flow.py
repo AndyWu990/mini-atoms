@@ -118,10 +118,10 @@ async def test_rejected_tool_writes_are_reported(env, llm: ScriptedLLM):
     )
     created = await create_project(client)
     events = await run_events(client, created["run"]["id"])
-    assert [e["data"]["path"] for e in events if e["type"] == "file.rejected"] == [
-        "/index.tsx",
-        "/../evil.ts",
-    ]
+    rejected = [e["data"] for e in events if e["type"] == "file.rejected"]
+    assert [r["path"] for r in rejected] == ["/index.tsx", "/../evil.ts"]
+    # files the sandbox provides anyway are flagged so the UI does not warn about them
+    assert [bool(r.get("silent")) for r in rejected] == [True, False]
     assert events[-1]["type"] == "run.completed"
 
 

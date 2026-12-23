@@ -17,6 +17,10 @@ class PathError(ValueError):
     pass
 
 
+class ReservedPathError(PathError):
+    """A file the preview runtime already provides. Harmless, so the UI does not show it as a warning."""
+
+
 def normalize_path(raw: str) -> str:
     if not isinstance(raw, str) or not raw.strip():
         raise PathError("path must be a non-empty string")
@@ -27,7 +31,7 @@ def normalize_path(raw: str) -> str:
     if ".." in path.split("/") or not norm.startswith("/") or norm == "/":
         raise PathError(f"invalid path: {raw!r}")
     if norm in RESERVED_PATHS or norm.startswith(RESERVED_PREFIXES):
-        raise PathError(f"{norm} is provided by the sandbox and cannot be written")
+        raise ReservedPathError(f"{norm} is provided by the sandbox and cannot be written")
     if not norm.endswith(ALLOWED_EXTENSIONS):
         raise PathError(f"unsupported file type: {norm} (allowed: {', '.join(ALLOWED_EXTENSIONS)})")
     return norm

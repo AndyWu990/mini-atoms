@@ -70,6 +70,11 @@ export function buildTimeline(events: RunEvent[]): { items: TimelineItem[]; fini
         break;
       case "file.rejected": {
         const pending = items.find((i) => i.kind === "file" && i.path === e.data.path && i.status === "writing");
+        if (e.data.silent) {
+          // A file the sandbox provides anyway: nothing to warn about, so drop its "writing" row.
+          if (pending) items.splice(items.indexOf(pending), 1);
+          break;
+        }
         if (pending && pending.kind === "file") {
           pending.status = "rejected";
           pending.reason = e.data.reason;
