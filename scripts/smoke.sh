@@ -29,7 +29,11 @@ if [ "${EXPECT_PREVIEW:-0}" = "1" ]; then
   echo "# server-side preview (EXPECT_PREVIEW=1)"
   VID=$(curl -fsS -b "$JAR" "$BASE/api/projects/$PID" | python3 -c 'import sys,json;print(json.load(sys.stdin)["current_version"]["id"])')
   curl -fsS -D - -o /dev/null -b "$JAR" "$BASE/api/preview/$VID" | grep -iE '^(HTTP|content-security-policy)'
-  curl -fsS -b "$JAR" "$BASE/api/preview/$VID" | grep -q 'id="root"'
+  # to a file first: `curl | grep -q` fails with curl error 23 when grep exits before the body is read
+  PREVIEW_HTML=$(mktemp)
+  curl -fsS -b "$JAR" -o "$PREVIEW_HTML" "$BASE/api/preview/$VID"
+  grep -q 'id="root"' "$PREVIEW_HTML"
+  rm -f "$PREVIEW_HTML"
   curl -fsS -o /dev/null "$BASE/api/preview-assets/tailwind.js"
   echo "preview ok"
 fi
