@@ -176,3 +176,43 @@ async def report_runtime_errors(
     await session.commit()
     request.app.state.executor.submit(fix.id)
     return FixOut(triggered=True, run=RunOut.model_validate(fix))
+
+
+@router.post("/{run_id}/retry", status_code=202, response_model=RunOut)
+async def retry_run(
+    run_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    owner_id: str = Depends(get_owner_id),
+):
+    """Re-run the most recent failed run with the same request (same project, same base version).
+
+    Not offered for `fix` runs: that would sidestep the cap on automatic fixes per version.
+    """
+    run = await _get_owned_run(run_id, session, owner_id)
+    project = await session.get(Project, run.project_id)
+    if run.status != "failed":
+        raise HTTPException(409, "只有失败的运行可以重试")
+    if run.kind == "fix":
+        raise HTTPException(409, "自动修复失败后不能重试")
+    latest = await session.scalar(
+        select(Run).where(Run.project_id == project.id).order_by(Run.created_at.desc()).limit(1)
+    )
+    if latest.id != run.id:
+        raise HTTPException(409, "只能重试最近一次运行")
+    if run.kind == "iterate" and project.current_version_id != run.base_version_id:
+        raise HTTPException(409, "应用版本已经变化，请重新提出修改")
+
+    new = await new_run(
+        session,
+        request,
+        project=project,
+        kind=run.kind,
+        text=run.request,
+        base_version_id=run.base_version_id,
+        is_retry=True,
+    )
+    session.add(Message(project_id=project.id, run_id=new.id, role="system", content="Retry"))
+    await session.commit()
+    request.app.state.executor.submit(new.id)
+    return RunOut.model_validate(new)

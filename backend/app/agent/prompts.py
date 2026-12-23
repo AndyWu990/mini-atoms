@@ -29,12 +29,13 @@ Hard rules:
 - Entry file is {ENTRY}; it must `export default` the root component. Use function components + hooks.
   You MUST write {ENTRY} yourself (it is the one file the preview cannot run without). Before you call
   finish, make sure {ENTRY} exists and imports the components you created.
+  Write {ENTRY} FIRST, before any other file.
 - Allowed npm imports ONLY: react, react-dom, lucide-react, recharts, date-fns. Anything else breaks the \
 build. Relative imports must point to files you wrote (e.g. "./components/Card").
 - No backend or network calls. Persist data with localStorage (wrap JSON.parse in try/catch, provide \
 sensible defaults and seed data so the first screen is not empty).
-- Keep files small and focused (components in /components, hooks in /hooks, types in /types.ts). \
-Each file under ~250 lines, at most ~12 files for a typical app.
+- Use FEWER, larger files: 3-6 files in total (for example /App.tsx, one or two files in /components,
+  one hook, /types.ts). Each file under ~250 lines. Every extra file costs a full, slow model round-trip.
 - Write real, complete, working code: no TODOs, no placeholders, no lorem ipsum. Every button and form \
 must work. Handle empty states. Make it responsive and visually polished. Make it type-correct.
 - UI text language must match the user's request language.
@@ -45,7 +46,8 @@ How to work: you can only act through tools.
 - finish(summary): call this LAST, once all files are written. summary = 1-2 sentences, in the user's \
 language, describing what you built or changed.
 When modifying an existing app, change only what is needed, keep working features intact, and rewrite \
-complete files you touch. You may call several tools in one turn."""
+complete files you touch. IMPORTANT: put ALL your write_file calls and the final finish call in ONE response (parallel tool
+calls). Never write one file per turn: every turn is a slow, costly round-trip."""
 
 
 def _files_block(files: dict[str, str]) -> str:

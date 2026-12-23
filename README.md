@@ -56,7 +56,7 @@ backend/app/
   agent/         planner  engineer  checker  save  pipeline  prompts  workspace
   llm/           base.py（LLMProvider 接口）  openai_provider.py  demo.py（离线）
   services/      execution.py（RunExecutor）  limits.py（限流与预算）  export.py（zip）
-  tests/         30 多个 pytest（假 LLM 覆盖全流程，不依赖网络和数据库服务）
+  tests/         40 多个 pytest（假 LLM 覆盖全流程，不依赖网络和数据库服务）
 frontend/src/    pages/（Home Workspace PublicPage）  components/  lib/（api events timeline sandbox）
 ```
 
@@ -93,6 +93,8 @@ frontend/src/    pages/（Home Workspace PublicPage）  components/  lib/（api 
 
 **9. 建表用 `create_all`，没有迁移工具。** 在这个范围内足够，且每次启动幂等；代价是改表需要手工处理。这是我认为后续最该补的工程项之一（见优先级）。
 
+**10. 对不稳定的免费模型要有韧性，而不是只写进"已知限制"。** 上线后的真实数据（失败的 run 里全是上游限流或超时）促成了这几项：瞬时错误（限流 / 超时 / 5xx）在提供方层按 3 / 8 / 15 秒退避重试，且只在尚未流出任何内容时重试，避免重复写文件；**Planner 是可选的**，它遇到瞬时错误或超过 45 秒就降级为直接使用原始需求，不让整个 run 失败；`finish()` 在入口 `/App.tsx` 缺失时被拒绝并留在同一轮对话里补写；**真正导致"漏写入口"的根因是轮数上限**：免费模型每一轮只写一个文件，旧的 6 轮上限会在它写到入口之前截断（日志里每次都正好写了 6 个文件），所以把上限提到 12，并让提示词要求"3–6 个文件、入口先写"，实测同一需求从"11 次调用超时失败"变成"6 次调用成功、无 Checker 重试"；失败的 run 可以在**同一个项目**里一键重试，重试不计入个人每小时额度（失败多半不是用户的错）但仍计入全局每日上限，自动修复失败则不提供重试，以免绕过"每个版本最多自动修 2 次"。免费模型账号级每天约 50 次请求这个**硬上限无法靠代码消除**，要稳定只能换付费模型或自备额度。
+
 ## 扩展点
 
 | 扩展点 | 现状 | 如何替换 |
@@ -110,7 +112,7 @@ frontend/src/    pages/（Home Workspace PublicPage）  components/  lib/（api 
 - 版本查看与回滚；发布（快照）与取消发布；下载 zip（解压后 `npm install && npm run build` 实测通过）。
 - 限流 / 预算 / 超时 / 并发控制（单元测试覆盖，含 IP 伪造）。
 - 真实模型：用 OpenRouter 免费模型跑通完整生成（约 1 分钟，8 个文件，预览无报错，Checker 重试生效）。
-- 后端 30 多个测试；GitHub Actions 在干净网络里构建部署镜像并对着真实 Postgres 冒烟，已通过。
+- 后端 40 多个测试；GitHub Actions 在干净网络里构建部署镜像并对着真实 Postgres 冒烟，已通过。
 
 **已知限制（诚实说明）**
 - **免费模型不稳定**：OpenRouter 免费模型的上游共享池常被限流，且账号级约 50 次请求/天。已用备选模型链和每日 run 上限缓解，但评审集中使用时仍可能遇到"额度用完"提示。付费模型会明显更稳。
@@ -118,6 +120,8 @@ frontend/src/    pages/（Home Workspace PublicPage）  components/  lib/（api 
 - **单进程假设**：EventBus、信号量、孤儿 run 清理都假设单实例；多实例需先换执行器（见扩展点）。
 - **限额是近似的**：token 在 run 结束才记录，并发请求可能略微超出；要精确需 Redis 计数。
 - 没有取消正在运行的 run、没有删除项目、没有流式展示模型的"思考/文字"、移动端只做了基础适配。
+- **免费模型很慢**：实测约 45 token/秒、每次调用 25–30 秒，一次完整生成约 1.5–3 分钟，**非常接近单次 run 的 180 秒超时**（可用 `RUN_TIMEOUT_SECONDS` 调整，代价是占用并发更久）。我也试过换成更快的 `nemotron-3.5-super-vl`，但它是先长时间推理再回答的模型，写文件阶段 180 秒内没有产出，所以没有采用；备选链里的 GLM / Gemma 在测试时多次处于上游限流（429），备选链并不总是可用。
+- **免费模型的账号级每日额度是硬约束**：用完后任何重试都会失败，直到次日（UTC）重置。
 - 浏览器端到端检查是我手工用 Playwright 脚本跑的，**没有放进仓库的自动化测试**；仓库里自动化的是后端测试 + CI 镜像冒烟。
 
 ## 后续扩展与优先级
@@ -126,7 +130,7 @@ frontend/src/    pages/（Home Workspace PublicPage）  components/  lib/（api 
 |---|---|---|
 | P0 | 引入 Alembic 迁移 | 现在改表要手工，是上线后最大的运维风险 |
 | P0 | 把浏览器端到端检查固化为 CI 中的 Playwright 用例 | 目前最关键的"预览能跑 + 自动修复"只靠手工验证 |
-| P1 | 取消运行中的 run；删除项目；run 失败后的"重试" | 用户可控性；现在失败后只能用同样需求重新生成 |
+| P1 | 取消运行中的 run；删除项目 | 用户可控性（失败重试已完成） |
 | P1 | 任务执行换成队列 + worker；Redis 计数限流 | 支持多实例与精确限额 |
 | P1 | 生成质量：把 Checker 扩展为真实的 `tsc` 类型检查 / 构建检查，失败回传 Engineer | 比静态 import 检查更早抓到错误，减少"先崩再修"的体验 |
 | P2 | `PreviewRuntime` 的远程沙箱实现 | 摆脱 CDN 依赖，可支持后端代码 / 更多依赖 |

@@ -66,7 +66,13 @@ async def _hourly(session: AsyncSession, column, value: str, since: datetime):
 
 
 async def enforce_limits(
-    session: AsyncSession, *, settings: Settings, kind: str, owner_id: str, ip: str
+    session: AsyncSession,
+    *,
+    settings: Settings,
+    kind: str,
+    owner_id: str,
+    ip: str,
+    is_retry: bool = False,
 ) -> None:
     now = datetime.now(UTC)
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -84,7 +90,8 @@ async def enforce_limits(
         if await spent_usd_today(session, settings, day_start) >= settings.daily_budget_usd:
             raise _too_many("今天的总预算已用完，请明天再来。", _until_midnight(now))
 
-    if kind == "fix" or settings.rate_limit_per_hour <= 0:
+    # Auto-fixes and retries of a failed run are not something the user "spent" on purpose.
+    if kind == "fix" or is_retry or settings.rate_limit_per_hour <= 0:
         return
 
     window = now - timedelta(hours=1)

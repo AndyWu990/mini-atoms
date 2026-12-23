@@ -3,7 +3,7 @@ from typing import Any
 
 from app.agent.prompts import ENGINEER_SYSTEM, build_engineer_prompt
 from app.agent.types import AgentError, RunContext
-from app.agent.workspace import PathError, normalize_path
+from app.agent.workspace import ENTRY, PathError, normalize_path
 from app.llm.base import StreamEvent, ToolCall, ToolCallDelta, ToolCallDone
 
 TOOLS: list[dict[str, Any]] = [
@@ -121,7 +121,7 @@ class EngineerStep:
                 )
                 wrote_anything = wrote_anything or call.name == "write_file"
 
-            if any(c.name == "finish" for c in resp.tool_calls):
+            if any(c.name == "finish" and results[c.id] == "OK" for c in resp.tool_calls):
                 return
 
         if not wrote_anything:
@@ -162,6 +162,9 @@ class EngineerStep:
                 return f"OK: deleted {path}"
 
             if call.name == "finish":
+                if ENTRY not in ctx.files:
+                    # Cheaper than a full Checker round-trip: same conversation, one more file.
+                    return f"ERROR: {ENTRY} does not exist. Write it (default export of the root component), then call finish again."
                 ctx.summary = str(args.get("summary", "")).strip()[:1000] or "Done."
                 return "OK"
         except PathError as e:

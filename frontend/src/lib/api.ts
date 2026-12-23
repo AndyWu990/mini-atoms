@@ -112,6 +112,7 @@ export const api = {
     request<Version>(`/api/projects/${projectId}/versions/${versionId}`),
   restoreVersion: (projectId: string, versionId: string) =>
     post<VersionSummary>(`/api/projects/${projectId}/versions/${versionId}/restore`),
+  retryRun: (runId: string) => post<Run>(`/api/runs/${runId}/retry`),
   publish: (id: string) => post<PublishResult>(`/api/projects/${id}/publish`),
   unpublish: (id: string) => request<void>(`/api/projects/${id}/publish`, { method: "DELETE" }),
   getPublic: (slug: string) => request<PublicApp>(`/api/p/${encodeURIComponent(slug)}`),

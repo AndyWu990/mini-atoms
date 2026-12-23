@@ -1,6 +1,6 @@
 import { ArrowLeft, Code2, Download, Eye, History, Loader2, RotateCcw, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { ChatPanel } from "../components/ChatPanel";
 import { PublishMenu } from "../components/PublishMenu";
 import { VersionList } from "../components/VersionList";
@@ -15,12 +15,12 @@ const TABS: { id: Tab; label: string; icon: typeof Eye }[] = [
 
 export default function Workspace() {
   const { id = "" } = useParams();
-  const nav = useNavigate();
   const [detail, setDetail] = useState<ProjectDetail | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("preview");
   const [viewing, setViewing] = useState<Version | null>(null);
   const [sending, setSending] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   // One automatic error report per version: the backend also caps the fix chain.
   const reported = useRef(new Set<string>());
@@ -110,11 +110,21 @@ export default function Workspace() {
     }
   };
 
-  const regenerate = async () => {
-    const first = detail?.messages.find((m) => m.role === "user");
-    if (!first) return;
-    const { project } = await api.createProject(first.content);
-    nav(`/projects/${project.id}`);
+  const failedRun = !activeRun && lastRun?.status === "failed" && lastRun.kind !== "fix" ? lastRun : null;
+
+  const retry = async () => {
+    if (!failedRun) return;
+    setRetrying(true);
+    setActionError(null);
+    try {
+      await api.retryRun(failedRun.id);
+      setViewing(null);
+      await reload();
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "重试失败");
+    } finally {
+      setRetrying(false);
+    }
   };
 
   if (loadError)
@@ -175,6 +185,9 @@ export default function Workspace() {
             canSend={!activeRun && !!current}
             sending={sending}
             error={actionError}
+            failedRun={failedRun}
+            retrying={retrying}
+            onRetry={retry}
             onSend={send}
             onRunFinished={onRunFinished}
           />
@@ -225,7 +238,9 @@ export default function Workspace() {
               <EmptyState
                 generating={!!activeRun}
                 error={lastRun?.status === "failed" ? lastRun.error : null}
-                onRetry={regenerate}
+                retryable={!!failedRun}
+                retrying={retrying}
+                onRetry={retry}
               />
             )}
             {tab === "versions" && (
@@ -253,7 +268,19 @@ export default function Workspace() {
   );
 }
 
-function EmptyState({ generating, error, onRetry }: { generating: boolean; error: string | null; onRetry: () => void }) {
+function EmptyState({
+  generating,
+  error,
+  retryable,
+  retrying,
+  onRetry,
+}: {
+  generating: boolean;
+  error: string | null;
+  retryable: boolean;
+  retrying: boolean;
+  onRetry: () => void;
+}) {
   if (generating)
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 text-slate-500">
@@ -266,9 +293,15 @@ function EmptyState({ generating, error, onRetry }: { generating: boolean; error
       <TriangleAlert className="text-amber-500" size={28} />
       <p>{error ? "生成失败" : "还没有可预览的版本"}</p>
       {error && <p className="max-w-md break-words text-xs text-slate-400">{error}</p>}
-      <button onClick={onRetry} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm text-white hover:bg-indigo-700">
-        用同样的需求重新生成
-      </button>
+      {retryable && (
+        <button
+          onClick={onRetry}
+          disabled={retrying}
+          className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm text-white hover:bg-indigo-700 disabled:opacity-60"
+        >
+          {retrying ? "重试中…" : "重试"}
+        </button>
+      )}
     </div>
   );
 }

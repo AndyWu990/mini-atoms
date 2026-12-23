@@ -1,4 +1,4 @@
-import { Bot, Send, Wrench } from "lucide-react";
+import { Bot, RotateCw, Send, Wrench } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { Message, Run } from "../lib/api";
 import type { RunEvent } from "../lib/events";
@@ -11,11 +11,27 @@ interface Props {
   canSend: boolean;
   sending: boolean;
   error: string | null;
+  /** The latest run failed and can be retried (never set for auto-fix runs). */
+  failedRun: Run | null;
+  retrying: boolean;
+  onRetry: () => void;
   onSend: (text: string) => void;
   onRunFinished: (e: RunEvent) => void;
 }
 
-export function ChatPanel({ messages, runs, activeRunId, canSend, sending, error, onSend, onRunFinished }: Props) {
+export function ChatPanel({
+  messages,
+  runs,
+  activeRunId,
+  canSend,
+  sending,
+  error,
+  failedRun,
+  retrying,
+  onRetry,
+  onSend,
+  onRunFinished,
+}: Props) {
   const [text, setText] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
   const runById = new Map(runs.map((r) => [r.id, r]));
@@ -60,12 +76,30 @@ export function ChatPanel({ messages, runs, activeRunId, canSend, sending, error
       </div>
 
       <div className="border-t border-slate-200 bg-white p-3">
+        {failedRun && !activeRunId && (
+          <div className="mb-2 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">
+            <span className="min-w-0 flex-1 break-words">上一次运行失败：{failedRun.error ?? "未知错误"}</span>
+            <button
+              onClick={onRetry}
+              disabled={retrying}
+              className="flex shrink-0 items-center gap-1 rounded-md bg-amber-600 px-2 py-1 font-medium text-white hover:bg-amber-700 disabled:opacity-60"
+            >
+              <RotateCw size={12} className={retrying ? "animate-spin" : ""} /> 重试
+            </button>
+          </div>
+        )}
         {error && <p className="mb-2 text-xs text-red-600">{error}</p>}
         <div className="flex items-end gap-2 rounded-xl border border-slate-300 bg-white p-2 focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-100">
           <textarea
             className="max-h-32 min-h-[2.5rem] flex-1 resize-none bg-transparent px-1 text-sm outline-none disabled:cursor-not-allowed"
             rows={2}
-            placeholder={canSend ? "描述你想修改的地方，例如：加一个深色模式" : "正在生成，请稍候…"}
+            placeholder={
+              canSend
+                ? "描述你想修改的地方，例如：加一个深色模式"
+                : failedRun && !activeRunId
+                  ? "上一次生成失败了，请先点击上方的「重试」"
+                  : "正在生成，请稍候…"
+            }
             value={text}
             disabled={!canSend}
             onChange={(e) => setText(e.target.value)}
@@ -125,5 +159,6 @@ function systemText(content: string): string {
     return "预览中检测到错误，正在自动修复：\n" + content.split("\n").slice(1).join("\n");
   const restored = content.match(/^Restored v(\d+) as v(\d+)$/);
   if (restored) return `已将 v${restored[1]} 恢复为最新版本 v${restored[2]}`;
+  if (content === "Retry") return "正在重试上一次失败的运行…";
   return content;
 }

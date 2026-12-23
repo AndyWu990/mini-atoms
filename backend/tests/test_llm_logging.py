@@ -15,7 +15,7 @@ def provider_raising(exc: Exception) -> OpenAICompatProvider:
     async def create(**kwargs):
         raise exc
 
-    p = OpenAICompatProvider(base_url="https://example.invalid/v1", api_key=SECRET)
+    p = OpenAICompatProvider(base_url="https://example.invalid/v1", api_key=SECRET, retry_delays=[])
     p._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     return p
 
@@ -81,7 +81,10 @@ async def test_success_log_shows_which_model_actually_served_the_call(caplog):
         return stream()
 
     p = OpenAICompatProvider(
-        base_url="https://example.invalid/v1", api_key=SECRET, fallbacks=["fallback/model:free"]
+        base_url="https://example.invalid/v1",
+        api_key=SECRET,
+        fallbacks=["fallback/model:free"],
+        retry_delays=[],
     )
     p._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     resp = await p.chat(

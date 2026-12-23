@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from typing import Any
 
@@ -28,10 +29,47 @@ def _log_failure(kind: str, model: str, exc: Exception) -> None:
 class OpenAICompatProvider:
     """Streams chat completions from any OpenAI-compatible endpoint (OpenRouter by default)."""
 
-    def __init__(self, *, base_url: str, api_key: str, fallbacks: list[str] | None = None):
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        api_key: str,
+        fallbacks: list[str] | None = None,
+        retry_delays: list[float] | None = None,
+    ):
         self._fallbacks = fallbacks or []
+        self._retry_delays = [3.0, 8.0, 15.0] if retry_delays is None else retry_delays
         self._configured = bool(api_key)
-        self._client = AsyncOpenAI(base_url=base_url, api_key=api_key or "missing", max_retries=2)
+        # Retries are done here (with longer waits than the SDK's sub-second backoff), because a
+        # rate-limited free-model pool typically stays limited for tens of seconds.
+        self._client = AsyncOpenAI(base_url=base_url, api_key=api_key or "missing", max_retries=0)
+
+    async def _open_stream(self, kwargs: dict[str, Any], model: str):
+        """Start the request, retrying only while nothing has been streamed yet (so a retry can
+        never duplicate side effects such as file writes)."""
+        attempt = 0
+        while True:
+            try:
+                return await self._client.chat.completions.create(**kwargs)
+            except (
+                openai.RateLimitError,
+                openai.APITimeoutError,
+                openai.APIConnectionError,
+                openai.InternalServerError,
+            ) as e:
+                if attempt >= len(self._retry_delays):
+                    raise
+                delay = self._retry_delays[attempt]
+                attempt += 1
+                logger.warning(
+                    "llm retry %d/%d in %.0fs model=%s cause=%s",
+                    attempt,
+                    len(self._retry_delays),
+                    delay,
+                    model,
+                    type(e).__name__,
+                )
+                await asyncio.sleep(delay)
 
     async def chat(
         self,
@@ -54,6 +92,8 @@ class OpenAICompatProvider:
         }
         if tools:
             kwargs["tools"] = tools
+            # Ask for several tool calls per response (one file per round-trip is far too slow).
+            kwargs["parallel_tool_calls"] = True
         if self._fallbacks:
             # OpenRouter accepts at most 3 entries in `models` (primary + 2 backups).
             chain = [model, *[m for m in self._fallbacks if m != model]]
@@ -75,7 +115,7 @@ class OpenAICompatProvider:
                 await on_event(ToolCallDone(ToolCall(c["id"], c["name"], c["arguments"])))
 
         try:
-            stream = await self._client.chat.completions.create(**kwargs)
+            stream = await self._open_stream(kwargs, model)
             async for chunk in stream:
                 served_by = getattr(chunk, "model", None) or served_by
                 if chunk.usage:
@@ -113,16 +153,19 @@ class OpenAICompatProvider:
             raise LLMError("LLM authentication failed (check LLM_API_KEY)") from e
         except openai.RateLimitError as e:
             _log_failure("rate_limited", model, e)
-            raise LLMError("模型服务额度已用完或触发限流，请稍后再试") from e
+            raise LLMError("模型服务额度已用完或触发限流，请稍后再试", retryable=True) from e
         except openai.APITimeoutError as e:
             _log_failure("timeout", model, e)
-            raise LLMError("模型请求超时，请重试") from e
+            raise LLMError("模型请求超时，请重试", retryable=True) from e
         except openai.APIConnectionError as e:
             _log_failure("connection", model, e)
-            raise LLMError("无法连接模型服务，请稍后再试") from e
+            raise LLMError("无法连接模型服务，请稍后再试", retryable=True) from e
         except openai.APIStatusError as e:
             _log_failure("http_error", model, e)
-            raise LLMError(f"LLM provider error ({e.status_code}): {e.message[:200]}") from e
+            raise LLMError(
+                f"LLM provider error ({e.status_code}): {e.message[:200]}",
+                retryable=e.status_code >= 500,
+            ) from e
 
         if usage.input_tokens == 0 and usage.output_tokens == 0:
             # Some gateways omit streaming usage; fall back to a rough estimate (~4 chars/token).

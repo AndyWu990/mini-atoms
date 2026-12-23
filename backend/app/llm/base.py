@@ -11,7 +11,15 @@ from typing import Any, Protocol
 
 
 class LLMError(Exception):
-    """Raised by providers with a message that is safe to show to end users."""
+    """Raised by providers with a message that is safe to show to end users.
+
+    `retryable` means "the provider was temporarily unavailable" (rate limit, timeout, 5xx):
+    callers with a sensible fallback (the Planner) can degrade instead of failing the run.
+    """
+
+    def __init__(self, message: str, *, retryable: bool = False):
+        super().__init__(message)
+        self.retryable = retryable
 
 
 @dataclass

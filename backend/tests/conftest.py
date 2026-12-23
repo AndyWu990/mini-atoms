@@ -48,6 +48,8 @@ class ScriptedLLM:
         self.planner_reply = planner_reply if planner_reply is not None else json.dumps(PLAN)
         self.gate: asyncio.Event | None = None  # when set, engineer calls wait for it
         self.engineer_prompts: list[str] = []
+        self.planner_error: Exception | None = None  # raised by the Planner call
+        self.planner_gate: asyncio.Event | None = None  # Planner waits for it (simulates slowness)
 
     def queue(self, *turns: list[ToolCall]) -> None:
         self.turns.extend(turns)
@@ -62,6 +64,10 @@ class ScriptedLLM:
         on_event: StreamCallback | None = None,
     ) -> LLMResponse:
         if not tools:
+            if self.planner_gate:
+                await self.planner_gate.wait()
+            if self.planner_error:
+                raise self.planner_error
             return LLMResponse(
                 content=self.planner_reply, usage=Usage(10, 20), finish_reason="stop"
             )

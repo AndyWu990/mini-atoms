@@ -2,7 +2,7 @@ import type { RunEvent } from "./events";
 
 export type TimelineItem =
   | { kind: "step"; key: string; step: string; label: string; status: "active" | "done" }
-  | { kind: "planner"; key: string; spec: Record<string, any>; degraded: boolean }
+  | { kind: "planner"; key: string; spec: Record<string, any>; degraded: boolean; reason: string }
   | {
       kind: "file";
       key: string;
@@ -41,7 +41,13 @@ export function buildTimeline(events: RunEvent[]): { items: TimelineItem[]; fini
         items.push({ kind: "step", key, step: e.data.step, label: e.data.label, status: "active" });
         break;
       case "planner.result":
-        items.push({ kind: "planner", key, spec: e.data.spec, degraded: !!e.data.degraded });
+        items.push({
+          kind: "planner",
+          key,
+          spec: e.data.spec,
+          degraded: !!e.data.degraded,
+          reason: e.data.reason ?? "",
+        });
         break;
       case "file.writing":
         items.push({ kind: "file", key, path: e.data.path, status: "writing" });

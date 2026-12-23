@@ -49,6 +49,7 @@ async def new_run(
     kind: str,
     text: str,
     base_version_id: str | None,
+    is_retry: bool = False,
 ) -> Run:
     """Create a queued run. The partial unique index guarantees one active run per project."""
     ip = client_ip(request)
@@ -58,6 +59,7 @@ async def new_run(
         kind=kind,
         owner_id=request.state.owner_id,
         ip=ip,
+        is_retry=is_retry,
     )
     run = Run(
         project_id=project.id,

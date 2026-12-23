@@ -98,7 +98,11 @@ function Item({ item }: { item: TimelineItem }) {
               ))}
             </ul>
           )}
-          {item.degraded && <p className="mt-2 text-xs text-amber-600">需求解析不完整，已直接使用原始描述</p>}
+          {item.degraded && (
+            <p className="mt-2 text-xs text-amber-600">
+              {item.reason ? "模型暂时不可用，已跳过需求规划，直接按你的描述生成" : "需求解析不完整，已直接使用原始描述"}
+            </p>
+          )}
         </div>
       );
     case "file":

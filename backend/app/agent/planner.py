@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 
@@ -5,6 +6,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from app.agent.prompts import PLANNER_SYSTEM
 from app.agent.types import RunContext
+from app.llm.base import LLMError
 
 
 class PlannerSpec(BaseModel):
@@ -41,23 +43,32 @@ class PlannerStep:
             {"role": "user", "content": f"User request:\n{ctx.request}"},
         ]
         spec: PlannerSpec | None = None
-        for _ in range(2):  # one retry on malformed JSON
-            resp = await ctx.llm.chat(
-                model=ctx.settings.llm_model_planner,
-                messages=messages,
-                max_tokens=ctx.settings.max_tokens_planner,
-            )
-            ctx.usage.add(resp.usage)
-            spec = parse_spec(resp.content)
-            if spec:
-                break
-            messages += [
-                resp.to_message(),
-                {
-                    "role": "user",
-                    "content": "That was not valid JSON. Reply with the JSON object only.",
-                },
-            ]
+        reason = ""
+        try:
+            async with asyncio.timeout(ctx.settings.planner_timeout_seconds):
+                for _ in range(2):  # one retry on malformed JSON
+                    resp = await ctx.llm.chat(
+                        model=ctx.settings.llm_model_planner,
+                        messages=messages,
+                        max_tokens=ctx.settings.max_tokens_planner,
+                    )
+                    ctx.usage.add(resp.usage)
+                    spec = parse_spec(resp.content)
+                    if spec:
+                        break
+                    messages += [
+                        resp.to_message(),
+                        {
+                            "role": "user",
+                            "content": "That was not valid JSON. Reply with the JSON object only.",
+                        },
+                    ]
+        except TimeoutError:
+            reason = "planner timed out"
+        except LLMError as e:
+            if not e.retryable:  # e.g. bad API key: the Engineer would fail the same way
+                raise
+            reason = str(e)
 
         degraded = spec is None
         if spec is None:  # planner is a nice-to-have: fall back to the raw request
@@ -65,4 +76,4 @@ class PlannerStep:
                 title=ctx.request.strip().splitlines()[0][:30], summary=ctx.request[:300]
             )
         ctx.spec = spec.model_dump()
-        await ctx.emit("planner.result", spec=ctx.spec, degraded=degraded)
+        await ctx.emit("planner.result", spec=ctx.spec, degraded=degraded, reason=reason)

@@ -21,13 +21,16 @@ class Settings(BaseSettings):
     # Comma-separated backup models (max 2 are used). OpenRouter retries them when the primary errors out (e.g. the
     # shared pool behind a free model is rate-limited). Ignored by endpoints without that feature.
     llm_model_fallbacks: str = ""
+    # Seconds to wait before each retry when the provider is rate-limited / unavailable.
+    llm_retry_delays: str = "3,8,15"
+    planner_timeout_seconds: int = 45  # the Planner is optional: never let it eat the run budget
     max_tokens_planner: int = 2000
     max_tokens_engineer: int = 16000
 
     # Agent / run limits
     run_timeout_seconds: int = 180
     max_concurrent_runs: int = 3
-    engineer_max_turns: int = 6
+    engineer_max_turns: int = 12
     checker_max_retries: int = 1
     max_auto_fixes_per_version: int = 2
 
@@ -54,6 +57,10 @@ class Settings(BaseSettings):
         if v.startswith("postgresql://"):
             v = "postgresql+asyncpg://" + v.removeprefix("postgresql://")
         return _asyncpg_query(v) if v.startswith("postgresql+asyncpg://") else v
+
+    @property
+    def llm_retry_delay_list(self) -> list[float]:
+        return [float(d) for d in self.llm_retry_delays.split(",") if d.strip()]
 
     @property
     def llm_fallbacks(self) -> list[str]:
