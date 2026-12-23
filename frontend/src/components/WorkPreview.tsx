@@ -43,11 +43,14 @@ export function WorkPreview({ versionKey, files, tab, onRuntimeErrors }: Preview
         visibleFiles: paths,
         recompileMode: "delayed",
         recompileDelay: 300,
+        // Sandpack gives up after 40s by default; slow networks / cold CDN builds need longer.
+        bundlerTimeOut: 90000,
       }}
       style={{ height: "100%" }}
     >
       <ErrorReporter onErrors={onRuntimeErrors} />
-      <div className={tab === "preview" ? "h-full" : "hidden"}>
+      <div className={tab === "preview" ? "relative h-full" : "hidden"}>
+        <TimeoutHint />
         <SandpackPreview
           showNavigator={false}
           showOpenInCodeSandbox={false}
@@ -59,6 +62,25 @@ export function WorkPreview({ versionKey, files, tab, onRuntimeErrors }: Preview
         <CodeBrowser paths={paths} />
       </div>
     </SandpackProvider>
+  );
+}
+
+/**
+ * Sandpack fetches its bundler and the npm packages from codesandbox.io. When that is blocked
+ * (ad-blockers, privacy extensions, proxies) it only says "Couldn't connect to server", which
+ * looks like OUR app is broken. Explain what is going on and what the user can do.
+ */
+function TimeoutHint() {
+  const { sandpack } = useSandpack();
+  if (sandpack.status !== "timeout") return null;
+  return (
+    <div className="absolute inset-x-3 bottom-3 z-10 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 shadow">
+      <p className="font-medium">预览加载超时（不是生成失败，代码已经保存）</p>
+      <p className="mt-1">
+        预览需要从 codesandbox.io 下载运行环境，可能被网络、代理或浏览器扩展（广告拦截、隐私保护）拦住了。可以试试：
+        点上方的 Try again / 刷新页面；换一个无痕窗口；关掉拦截类扩展。也可以先去「代码」页查看，或点右上角「下载」在本地运行。
+      </p>
+    </div>
   );
 }
 
