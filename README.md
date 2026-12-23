@@ -154,6 +154,15 @@ cd backend && uv run pytest                  # 测试用 SQLite，不读取 .env
 
 `DAILY_RUN_LIMIT`（全局每日 run 数，用免费模型时保护共享额度）· `DAILY_BUDGET_USD` + `LLM_PRICE_IN_PER_M/OUT_PER_M`（全局每日预算；免费模型把单价设为 0）· `RATE_LIMIT_PER_HOUR`（每匿名 ID 每小时次数）· `TRUSTED_PROXY_HOPS`。完整变量与"零成本预设"见 `.env.example`。
 
+## 换成国内模型（不用境外支付）
+
+后端走 OpenAI 兼容接口，换厂商只需要改环境变量（预设见 `.env.example` 末尾）。要点：
+
+- **思考模式要关掉**：DeepSeek / 智谱 GLM 默认开启思考模式，而"带工具的多轮对话必须回传 `reasoning_content`，否则 400"（DeepSeek 官方文档原文），我们的 Engineer 是多轮工具调用，所以用 `LLM_EXTRA_BODY={"thinking": {"type": "disabled"}}` 关闭；关掉也更快、更省。
+- **OpenRouter 专属功能自动只在 OpenRouter 上启用**：备选模型链（`LLM_MODEL_FALLBACKS`）和 `parallel_tool_calls` 不会发给其他厂商，国内厂商请把 `LLM_MODEL_FALLBACKS` 留空。
+- **价格按美元配置**：`LLM_PRICE_IN_PER_M / OUT_PER_M` 用来估算每日预算，按厂商标价的美元值填（人民币价格先换算）。
+- 单元测试覆盖了请求字段的构造；**不同厂商的真实行为请以首次冒烟为准**（`scripts/smoke.sh`）。
+
 ## CI 与锁文件
 
 `.github/workflows/ci.yml` 每次推送运行：后端 ruff + pytest、前端类型检查 + 构建、以及**构建部署用的镜像并对着真实 Postgres 冒烟**（健康检查、前端托管、SPA 回退、完整的 create + SSE 流程）。

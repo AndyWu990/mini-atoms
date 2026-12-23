@@ -81,7 +81,7 @@ async def test_success_log_shows_which_model_actually_served_the_call(caplog):
         return stream()
 
     p = OpenAICompatProvider(
-        base_url="https://example.invalid/v1",
+        base_url="https://openrouter.ai/api/v1",
         api_key=SECRET,
         fallbacks=["fallback/model:free"],
         retry_delays=[],

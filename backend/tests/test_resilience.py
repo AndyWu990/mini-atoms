@@ -211,3 +211,41 @@ async def test_retry_is_exempt_from_the_hourly_limit_but_not_the_daily_one(make_
     finally:
         await client.aclose()
         await ctx.__aexit__(None, None, None)
+
+
+async def test_non_openrouter_vendors_only_get_the_generic_fields():
+    seen = {}
+
+    async def create(**kwargs):
+        seen.update(kwargs)
+        return one_chunk_stream()
+
+    def make(base_url):
+        p = OpenAICompatProvider(
+            base_url=base_url,
+            api_key="k",
+            fallbacks=["backup/model"],
+            retry_delays=[],
+            extra_body={"thinking": {"type": "disabled"}},
+        )
+        p._client = SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+        )
+        return p
+
+    tools = [{"type": "function", "function": {"name": "f", "parameters": {}}}]
+    await make("https://api.deepseek.com").chat(
+        model="deepseek-flash", messages=[], max_tokens=5, tools=tools
+    )
+    assert seen["extra_body"] == {"thinking": {"type": "disabled"}}  # no OpenRouter `models`
+    assert "parallel_tool_calls" not in seen
+
+    seen.clear()
+    await make("https://openrouter.ai/api/v1").chat(
+        model="a/b", messages=[], max_tokens=5, tools=tools
+    )
+    assert seen["extra_body"] == {
+        "thinking": {"type": "disabled"},
+        "models": ["a/b", "backup/model"],
+    }
+    assert seen["parallel_tool_calls"] is True

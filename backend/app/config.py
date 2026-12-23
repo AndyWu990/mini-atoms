@@ -1,3 +1,4 @@
+import json
 from functools import lru_cache
 from typing import Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -21,6 +22,10 @@ class Settings(BaseSettings):
     # Comma-separated backup models (max 2 are used). OpenRouter retries them when the primary errors out (e.g. the
     # shared pool behind a free model is rate-limited). Ignored by endpoints without that feature.
     llm_model_fallbacks: str = ""
+    # Provider-specific request fields as a JSON object, merged into every request. Examples:
+    #   DeepSeek / Zhipu GLM:  {"thinking": {"type": "disabled"}}   (thinking + tools needs extra care)
+    #   Alibaba Qwen (DashScope): {"enable_thinking": false}
+    llm_extra_body: str = ""
     # Seconds to wait before each retry when the provider is rate-limited / unavailable.
     llm_retry_delays: str = "3,8,15"
     planner_timeout_seconds: int = 45  # the Planner is optional: never let it eat the run budget
@@ -48,6 +53,18 @@ class Settings(BaseSettings):
     max_total_bytes: int = 150_000
     allowed_dependencies: str = "lucide-react,recharts,date-fns"
 
+    @field_validator("llm_extra_body")
+    @classmethod
+    def _extra_body_is_json_object(cls, v: str) -> str:
+        if v.strip():
+            try:
+                parsed = json.loads(v)
+            except json.JSONDecodeError as e:
+                raise ValueError(f"LLM_EXTRA_BODY must be valid JSON: {e.msg}") from e
+            if not isinstance(parsed, dict):
+                raise ValueError("LLM_EXTRA_BODY must be a JSON object")
+        return v
+
     @field_validator("database_url")
     @classmethod
     def _normalize_db_url(cls, v: str) -> str:
@@ -57,6 +74,10 @@ class Settings(BaseSettings):
         if v.startswith("postgresql://"):
             v = "postgresql+asyncpg://" + v.removeprefix("postgresql://")
         return _asyncpg_query(v) if v.startswith("postgresql+asyncpg://") else v
+
+    @property
+    def llm_extra_body_dict(self) -> dict:
+        return json.loads(self.llm_extra_body) if self.llm_extra_body.strip() else {}
 
     @property
     def llm_retry_delay_list(self) -> list[float]:

@@ -27,6 +27,7 @@ def build_llm(settings: Settings) -> LLMProvider:
         api_key=settings.llm_api_key,
         fallbacks=settings.llm_fallbacks,
         retry_delays=settings.llm_retry_delay_list,
+        extra_body=settings.llm_extra_body_dict,
     )
 
 
